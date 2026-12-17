@@ -1,10 +1,12 @@
 export class ApiResponseError extends Error {
   status: number;
+  isHtml: boolean;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, isHtml = false) {
     super(message);
     this.name = 'ApiResponseError';
     this.status = status;
+    this.isHtml = isHtml;
   }
 }
 
@@ -48,7 +50,8 @@ export async function safeFetchJson<T>(
       }
       throw new ApiResponseError(
         'The app server just refreshed or your preview session timed out. Please reload the page and try again.',
-        response.status || 503
+        response.status || 503,
+        true
       );
     }
 
