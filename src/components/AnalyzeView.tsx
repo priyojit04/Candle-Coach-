@@ -25,6 +25,7 @@ import { generateSampleChartFile, type SampleChartKind } from '../utils/sampleCh
 import { renderLiveCandlesToFile } from '../utils/liveChartSnapshot';
 import { formatTimeframeBadge } from '../utils/marketHours';
 import { safeFetchJson } from '../utils/safeFetchJson';
+import { ChargingBullGraphic } from './ChargingBullArt';
 import { LiveCandlestickWidget } from './LiveCandlestickWidget';
 
 interface AnalyzeViewProps {
@@ -520,6 +521,13 @@ export function AnalyzeView({
             <article className="cc-card-enter cc-panel rounded-2xl p-6 sm:p-8">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#1E293B] pb-5">
                 <div className="flex flex-wrap items-center gap-3">
+                  {(result.overall === 'Bullish' || result.overall === 'Bearish') && (
+                    <ChargingBullGraphic
+                      mood={result.overall === 'Bullish' ? 'bull' : 'bear'}
+                      compact
+                      className="h-8 w-14 shrink-0"
+                    />
+                  )}
                   <OverallReadout overall={result.overall} />
                   <span className="text-sm text-[#94A3B8]">
                     Confidence:{' '}

@@ -254,22 +254,24 @@ export function getMarketSessionInfo(region: MarketRegion, now = new Date()): Ma
 
 export function formatTimeframeBadge(tf: MarketTimeframe): string {
   switch (tf) {
+    case '1m':
+      return '1m';
     case '5m':
-      return '5M';
+      return '5m';
     case '15m':
-      return '15M';
+      return '15m';
     case '1h':
       return '1H';
-    case '1d_range':
-      return '1D';
-    case '5d_range':
-      return '5D';
+    case '1w_range':
+      return '1W';
     case '1mo_range':
       return '1M';
     case '3mo_range':
       return '3M';
     case '1y_range':
       return '1Y';
+    case '5y_range':
+      return '5Y';
   }
 }
 
@@ -281,6 +283,14 @@ export function formatCandleFullDateTime(
   const date = new Date(unixSec * 1000);
   const timeZone = REGION_TIMEZONE[region];
   const tzSuffix = region === 'India' ? 'IST' : region === 'US' ? 'ET' : 'UTC';
+
+  if (tf === '5y_range') {
+    return date.toLocaleDateString('en-US', {
+      timeZone,
+      month: 'short',
+      year: 'numeric',
+    });
+  }
 
   if (tf === '1mo_range' || tf === '3mo_range' || tf === '1y_range') {
     return date.toLocaleDateString('en-US', {

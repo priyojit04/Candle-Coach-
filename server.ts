@@ -455,14 +455,15 @@ async function startServer() {
   }
 
   type MarketTimeframeId =
+    | '1m'
     | '5m'
     | '15m'
     | '1h'
-    | '1d_range'
-    | '5d_range'
+    | '1w_range'
     | '1mo_range'
     | '3mo_range'
-    | '1y_range';
+    | '1y_range'
+    | '5y_range';
 
   interface TimeframeConfig {
     id: MarketTimeframeId;
@@ -559,16 +560,17 @@ async function startServer() {
   }
 
   const TIMEFRAME_ALLOWLIST = new Map<string, TimeframeConfig>([
-    // Live intraday intervals
+    // Live intraday intervals (1m, 5m, 15m, 1h)
+    ['1m', { id: '1m', coinbaseGranularity: 60, krakenInterval: 1, yahooInterval: '1m', yahooRange: '1d', maxCandles: 60 }],
     ['5m', { id: '5m', coinbaseGranularity: 300, krakenInterval: 5, yahooInterval: '5m', yahooRange: '1d', maxCandles: 60 }],
     ['15m', { id: '15m', coinbaseGranularity: 900, krakenInterval: 15, yahooInterval: '15m', yahooRange: '5d', maxCandles: 60 }],
     ['1h', { id: '1h', coinbaseGranularity: 3600, krakenInterval: 60, yahooInterval: '60m', yahooRange: '1mo', maxCandles: 60 }],
-    // History date ranges (1D, 5D, 1M, 3M, 1Y)
-    ['1d_range', { id: '1d_range', coinbaseGranularity: 900, krakenInterval: 15, yahooInterval: '5m', yahooRange: '1d', maxCandles: 96 }],
-    ['5d_range', { id: '5d_range', coinbaseGranularity: 3600, krakenInterval: 60, yahooInterval: '30m', yahooRange: '5d', maxCandles: 120 }],
+    // History date ranges (1W, 1M, 3M, 1Y, 5Y)
+    ['1w_range', { id: '1w_range', coinbaseGranularity: 3600, krakenInterval: 60, yahooInterval: '30m', yahooRange: '5d', maxCandles: 168 }],
     ['1mo_range', { id: '1mo_range', coinbaseGranularity: 86400, krakenInterval: 1440, yahooInterval: '1d', yahooRange: '1mo', maxCandles: 35 }],
     ['3mo_range', { id: '3mo_range', coinbaseGranularity: 86400, krakenInterval: 1440, yahooInterval: '1d', yahooRange: '3mo', maxCandles: 95 }],
     ['1y_range', { id: '1y_range', coinbaseGranularity: 86400, krakenInterval: 10080, yahooInterval: '1wk', yahooRange: '1y', maxCandles: 56 }],
+    ['5y_range', { id: '5y_range', coinbaseGranularity: 86400, krakenInterval: 21600, yahooInterval: '1mo', yahooRange: '5y', maxCandles: 65 }],
   ]);
 
   const marketCache = new Map<string, { expiresAt: number; payload: MarketCandlesPayload }>();
@@ -587,10 +589,13 @@ async function startServer() {
     const date = new Date(unixSec * 1000);
     const timeZone = getMarketTimeZone(marketRegion);
 
+    if (tf === '5y_range') {
+      return date.toLocaleDateString('en-US', { timeZone, month: 'short', year: '2-digit' });
+    }
     if (tf === '1mo_range' || tf === '3mo_range' || tf === '1y_range') {
       return date.toLocaleDateString('en-US', { timeZone, month: 'short', day: 'numeric' });
     }
-    if (tf === '1h' || tf === '5d_range') {
+    if (tf === '1h' || tf === '1w_range') {
       return date.toLocaleString('en-US', {
         timeZone,
         month: 'short',
@@ -624,7 +629,7 @@ async function startServer() {
     tf: TimeframeConfig,
     mergeLiveSpot = false
   ): Promise<StockFeedResult> {
-    if (tf.id === '1y_range') {
+    if (tf.id === '1y_range' || tf.id === '5y_range') {
       return fetchStockCandles(meta, tf);
     }
 
@@ -1037,7 +1042,7 @@ async function startServer() {
       const firstOpen = feed.candles[0]?.open ?? 0;
       const lastClose = feed.candles[feed.candles.length - 1]?.close ?? 0;
       const baseline =
-        (tf.id === '5m' || tf.id === '1d_range') && feed.previousClose && feed.previousClose > 0
+        (tf.id === '1m' || tf.id === '5m') && feed.previousClose && feed.previousClose > 0
           ? feed.previousClose
           : firstOpen;
       const changePercent = baseline > 0 ? ((lastClose - baseline) / baseline) * 100 : 0;

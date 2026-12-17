@@ -19,6 +19,7 @@ import {
   Check,
   Clock,
   Loader2,
+  Lock,
   Pause,
   Pin,
   PinOff,
@@ -61,6 +62,7 @@ import {
   getMarketSessionInfo,
 } from '../utils/marketHours';
 import { safeFetchJson } from '../utils/safeFetchJson';
+import { ChargingBullGraphic } from './ChargingBullArt';
 import { roundPriceForAsset } from '../utils/priceAlerts';
 
 const DIRECT_TICKER_RE = /^(\^[A-Z0-9._-]{1,12}|[A-Z0-9]{1,15}([.-][A-Z0-9]{1,6})?)$/;
@@ -83,37 +85,40 @@ interface LiveCandlestickWidgetProps {
 }
 
 const LIVE_TIMEFRAMES: { id: MarketTimeframe; label: string; hint: string }[] = [
-  { id: '5m', label: '5m', hint: 'Today 5m candles' },
-  { id: '15m', label: '15m', hint: '5D 15m candles' },
-  { id: '1h', label: '1H', hint: '1M 1H candles' },
+  { id: '1m', label: '1m', hint: 'Live 1-minute candles' },
+  { id: '5m', label: '5m', hint: 'Live 5-minute candles' },
+  { id: '15m', label: '15m', hint: 'Live 15-minute candles' },
+  { id: '1h', label: '1H', hint: 'Live 1-hour candles' },
 ];
 
 const HISTORY_TIMEFRAMES: { id: MarketTimeframe; label: string; hint: string }[] = [
-  { id: '1d_range', label: '1D', hint: '1 Day (5m)' },
-  { id: '5d_range', label: '5D', hint: '5 Days (30m)' },
-  { id: '1mo_range', label: '1M', hint: '1 Month (Daily)' },
-  { id: '3mo_range', label: '3M', hint: '3 Months (Daily)' },
-  { id: '1y_range', label: '1Y', hint: '1 Year (Weekly)' },
+  { id: '1w_range', label: '1W', hint: '1 Week history' },
+  { id: '1mo_range', label: '1M', hint: '1 Month history (Daily)' },
+  { id: '3mo_range', label: '3M', hint: '3 Months history (Daily)' },
+  { id: '1y_range', label: '1Y', hint: '1 Year history (Weekly)' },
+  { id: '5y_range', label: '5Y', hint: '5 Years history (Monthly)' },
 ];
 
 function getTimeframeCandleDescription(tf: MarketTimeframe): string {
   switch (tf) {
+    case '1m':
+      return '1m live candles';
     case '5m':
       return '5m live candles';
     case '15m':
       return '15m live candles';
     case '1h':
       return '1H live candles';
-    case '1d_range':
-      return '1D · Intraday';
-    case '5d_range':
-      return '5D · 30m candles';
+    case '1w_range':
+      return '1W · History candles';
     case '1mo_range':
       return '1M · Daily candles';
     case '3mo_range':
       return '3M · Daily candles';
     case '1y_range':
       return '1Y · Weekly candles';
+    case '5y_range':
+      return '5Y · Monthly candles';
   }
 }
 
@@ -541,22 +546,21 @@ export function LiveCandlestickWidget({
     if (nextMode === 'live') {
       if (selection.timeframe.endsWith('_range')) {
         const mapped: MarketTimeframe =
-          selection.timeframe === '5d_range'
+          selection.timeframe === '1w_range'
             ? '15m'
             : selection.timeframe === '1mo_range' ||
                 selection.timeframe === '3mo_range' ||
-                selection.timeframe === '1y_range'
+                selection.timeframe === '1y_range' ||
+                selection.timeframe === '5y_range'
               ? '1h'
               : '5m';
         onSelectionChange({ symbol: selection.symbol, timeframe: mapped });
       }
     } else if (!selection.timeframe.endsWith('_range')) {
       const mapped: MarketTimeframe =
-        selection.timeframe === '15m'
-          ? '5d_range'
-          : selection.timeframe === '1h'
-            ? '1mo_range'
-            : '1d_range';
+        selection.timeframe === '1m' || selection.timeframe === '5m' || selection.timeframe === '15m'
+          ? '1w_range'
+          : '1mo_range';
       onSelectionChange({ symbol: selection.symbol, timeframe: mapped });
     }
   };
@@ -670,6 +674,8 @@ export function LiveCandlestickWidget({
     : '';
 
   const activeTimeframes = viewMode === 'live' ? LIVE_TIMEFRAMES : HISTORY_TIMEFRAMES;
+  const isLiveRunning = sessionInfo.isLiveActive && autoStream;
+  const liveTimeframesLocked = viewMode === 'live' && !isLiveRunning;
   const liveLineY =
     d3Geometry &&
     data &&
@@ -795,24 +801,48 @@ export function LiveCandlestickWidget({
           >
             {activeTimeframes.map((tf) => {
               const active = selection.timeframe === tf.id;
+              const disabled = liveTimeframesLocked;
+              const lockedTitle = !sessionInfo.isLiveActive
+                ? `${tf.hint} · Works only while this market is Live (${sessionInfo.hoursLabel})`
+                : `${tf.hint} · Turn Live ON to switch live intervals`;
+
               return (
                 <button
                   key={`${viewMode}-${tf.id}`}
                   type="button"
-                  title={tf.hint}
-                  onClick={() =>
-                    onSelectionChange({ symbol: selection.symbol, timeframe: tf.id })
-                  }
-                  className={`cc-pressable min-h-[34px] rounded-lg px-2.5 py-1 font-mono text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'bg-[#1E293B] text-[#F8FAFC] shadow-sm'
-                      : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                  disabled={disabled}
+                  title={disabled ? lockedTitle : tf.hint}
+                  onClick={() => {
+                    if (disabled) return;
+                    onSelectionChange({ symbol: selection.symbol, timeframe: tf.id });
+                  }}
+                  className={`min-h-[34px] rounded-lg px-2.5 py-1 font-mono text-xs font-medium whitespace-nowrap shrink-0 ${
+                    disabled
+                      ? active
+                        ? 'cursor-not-allowed bg-[#1E293B]/60 text-[#64748B] opacity-75'
+                        : 'cursor-not-allowed text-[#475569] opacity-55'
+                      : active
+                        ? 'cc-pressable cursor-pointer bg-[#1E293B] text-[#F8FAFC] shadow-sm'
+                        : 'cc-pressable cursor-pointer text-[#94A3B8] hover:text-[#F8FAFC]'
                   }`}
                 >
                   {tf.label}
                 </button>
               );
             })}
+            {liveTimeframesLocked && (
+              <span
+                className="inline-flex items-center gap-1 px-2 text-[11px] text-[#94A3B8] whitespace-nowrap"
+                title={
+                  !sessionInfo.isLiveActive
+                    ? 'Live intervals unlock only when the exchange is live'
+                    : 'Live stream paused'
+                }
+              >
+                <Lock className="h-3 w-3 text-[#64748B]" aria-hidden="true" />
+                <span>{sessionInfo.isLiveActive ? 'Live paused' : 'Live only when open'}</span>
+              </span>
+            )}
           </div>
 
           {viewMode === 'live' && sessionInfo.isLiveActive && (
@@ -823,18 +853,18 @@ export function LiveCandlestickWidget({
               className={`cc-pressable inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
                 autoStream
                   ? 'border-[#166534] bg-[#14532D]/45 text-[#86EFAC]'
-                  : 'border-[#1E293B] bg-[#090F1A] text-[#94A3B8] hover:text-[#F8FAFC]'
+                  : 'border-[#1E293B] bg-[#090F1A] text-[#CBD5E1] hover:border-[#4ADE80] hover:text-[#F8FAFC]'
               }`}
             >
               {autoStream ? (
                 <>
                   <Pause className="h-3 w-3" aria-hidden="true" />
-                  <span>Auto-Tick 5s</span>
+                  <span>Live ON · 5s</span>
                 </>
               ) : (
                 <>
-                  <Play className="h-3 w-3" aria-hidden="true" />
-                  <span>Paused</span>
+                  <Play className="h-3 w-3 text-[#4ADE80]" aria-hidden="true" />
+                  <span>Start Live</span>
                 </>
               )}
             </button>
@@ -1032,28 +1062,29 @@ export function LiveCandlestickWidget({
         <div className="cc-card-enter cc-panel-inset mt-4 flex flex-col justify-between gap-3 rounded-xl border-[#334663] px-4 py-3 sm:flex-row sm:items-center">
           <div className="space-y-0.5 text-xs">
             <p className="font-semibold text-[#E2E8F0]">
-              {sessionInfo.statusLabel} · Showing last closing session
+              {sessionInfo.statusLabel} · Live timeframes (1m, 5m, 15m, 1H) locked
             </p>
             <p className="text-[#94A3B8]">
-              Regular hours are <span className="font-mono text-[#CBD5E1]">{sessionInfo.hoursLabel}</span> ({sessionInfo.countdownLabel}). Live candles update automatically once the bell opens.
+              Regular hours are <span className="font-mono text-[#CBD5E1]">{sessionInfo.hoursLabel}</span> ({sessionInfo.countdownLabel}). Showing last close — use History (1W–5Y) anytime or switch to 24/7 Crypto.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => handleSwitchMode('history')}
-              className="cc-panel cc-pressable rounded-lg px-3 py-1.5 text-xs font-medium text-[#CBD5E1] hover:border-[#4ADE80] hover:text-[#F8FAFC] cursor-pointer"
+              className="cc-panel cc-pressable rounded-lg px-3 py-1.5 text-xs font-medium text-[#CBD5E1] hover:border-[#4ADE80] hover:text-[#F8FAFC] cursor-pointer whitespace-nowrap"
             >
-              View History Dates
+              View History (1W–5Y)
             </button>
             {activeRegion !== 'Crypto' && (
               <button
                 type="button"
                 onClick={() => {
                   setRegionFilter('Crypto');
-                  onSelectionChange({ symbol: 'BTC-USD', timeframe: '5m' });
+                  setAutoStream(true);
+                  onSelectionChange({ symbol: 'BTC-USD', timeframe: '1m' });
                 }}
-                className="cc-pressable rounded-lg border border-[#166534] bg-[#14532D]/45 px-3 py-1.5 text-xs font-medium text-[#86EFAC] hover:bg-[#14532D]/70 cursor-pointer"
+                className="cc-pressable rounded-lg border border-[#166534] bg-[#14532D]/45 px-3 py-1.5 text-xs font-medium text-[#86EFAC] hover:bg-[#14532D]/70 cursor-pointer whitespace-nowrap"
               >
                 Watch 24/7 Crypto Live
               </button>
@@ -1183,23 +1214,30 @@ export function LiveCandlestickWidget({
             </span>
 
             {data && (
-              <span
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs font-semibold tabular-nums ${
-                  isPositiveChange
-                    ? 'border-[#166534] bg-[#14532D]/60 text-[#86EFAC]'
-                    : 'border-[#991B1B] bg-[#7F1D1D]/60 text-[#FCA5A5]'
-                }`}
-              >
-                {isPositiveChange ? (
-                  <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <TrendingDown className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span>
-                  {isPositiveChange ? '+' : ''}
-                  {data.changePercent.toFixed(2)}% ({formatTimeframeBadge(data.timeframe)})
+              <>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs font-semibold tabular-nums ${
+                    isPositiveChange
+                      ? 'border-[#166534] bg-[#14532D]/60 text-[#86EFAC]'
+                      : 'border-[#991B1B] bg-[#7F1D1D]/60 text-[#FCA5A5]'
+                  }`}
+                >
+                  {isPositiveChange ? (
+                    <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <TrendingDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    {isPositiveChange ? '+' : ''}
+                    {data.changePercent.toFixed(2)}% ({formatTimeframeBadge(data.timeframe)})
+                  </span>
                 </span>
-              </span>
+                <ChargingBullGraphic
+                  mood={isPositiveChange ? 'bull' : 'bear'}
+                  compact
+                  className="h-7 w-12 shrink-0"
+                />
+              </>
             )}
             <span className="font-mono text-[11px] text-[#64748B]">
               {getTimeframeCandleDescription(selection.timeframe)}

@@ -48,14 +48,15 @@ export type MarketCurrency = 'USD' | 'INR';
 
 export type MarketSymbol = string;
 export type MarketTimeframe =
+  | '1m'
   | '5m'
   | '15m'
   | '1h'
-  | '1d_range'
-  | '5d_range'
+  | '1w_range'
   | '1mo_range'
   | '3mo_range'
-  | '1y_range';
+  | '1y_range'
+  | '5y_range';
 
 export interface MarketSymbolMeta {
   symbol: MarketSymbol;

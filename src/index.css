@@ -185,6 +185,47 @@
   }
 }
 
+@keyframes cc-bull-stride {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(4px, -4px, 0) rotate(-1.1deg);
+  }
+}
+
+@keyframes cc-bear-stride {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(-2px, 3px, 0) rotate(1deg);
+  }
+}
+
+@keyframes cc-bull-aura {
+  0%,
+  100% {
+    opacity: 0.38;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.72;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes cc-arc-flow {
+  from {
+    stroke-dashoffset: 32;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
 .cc-view-enter {
   animation: cc-view-enter 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -234,6 +275,28 @@
 
 .cc-live-ring {
   animation: cc-live-ring 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.cc-bull-stride {
+  transform-box: fill-box;
+  transform-origin: center center;
+  animation: cc-bull-stride 3.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.cc-bear-stride {
+  transform-box: fill-box;
+  transform-origin: center center;
+  animation: cc-bear-stride 3.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.cc-bull-aura {
+  transform-box: fill-box;
+  transform-origin: center center;
+  animation: cc-bull-aura 3.2s ease-in-out infinite;
+}
+
+.cc-arc-flow {
+  animation: cc-arc-flow 1.8s linear infinite;
 }
 
 .cc-panel {
