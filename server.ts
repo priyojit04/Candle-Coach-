@@ -561,8 +561,8 @@ async function startServer() {
 
   const TIMEFRAME_ALLOWLIST = new Map<string, TimeframeConfig>([
     // Live intraday intervals (1m, 5m, 15m, 1h)
-    ['1m', { id: '1m', coinbaseGranularity: 60, krakenInterval: 1, yahooInterval: '1m', yahooRange: '1d', maxCandles: 60 }],
-    ['5m', { id: '5m', coinbaseGranularity: 300, krakenInterval: 5, yahooInterval: '5m', yahooRange: '1d', maxCandles: 60 }],
+    ['1m', { id: '1m', coinbaseGranularity: 60, krakenInterval: 1, yahooInterval: '1m', yahooRange: '2d', maxCandles: 60 }],
+    ['5m', { id: '5m', coinbaseGranularity: 300, krakenInterval: 5, yahooInterval: '5m', yahooRange: '5d', maxCandles: 60 }],
     ['15m', { id: '15m', coinbaseGranularity: 900, krakenInterval: 15, yahooInterval: '15m', yahooRange: '5d', maxCandles: 60 }],
     ['1h', { id: '1h', coinbaseGranularity: 3600, krakenInterval: 60, yahooInterval: '60m', yahooRange: '1mo', maxCandles: 60 }],
     // History date ranges (1W, 1M, 3M, 1Y, 5Y)
@@ -574,6 +574,72 @@ async function startServer() {
   ]);
 
   const marketCache = new Map<string, { expiresAt: number; payload: MarketCandlesPayload }>();
+  const staleMarketCache = new Map<string, MarketCandlesPayload>();
+
+  const BROWSER_USER_AGENT =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  let yahooAuthCache: { cookie: string; crumb: string; expiresAt: number } | null = null;
+  let yahooAuthPromise: Promise<{ cookie: string; crumb: string } | null> | null = null;
+
+  async function getYahooAuth(forceRefresh = false): Promise<{ cookie: string; crumb: string } | null> {
+    if (!forceRefresh && yahooAuthCache && yahooAuthCache.expiresAt > Date.now()) {
+      return { cookie: yahooAuthCache.cookie, crumb: yahooAuthCache.crumb };
+    }
+    if (yahooAuthPromise) {
+      return yahooAuthPromise;
+    }
+
+    yahooAuthPromise = (async () => {
+      try {
+        const cookieRes = await fetch('https://fc.yahoo.com', {
+          headers: {
+            'User-Agent': BROWSER_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(5000),
+        });
+
+        const getSetCookie = (cookieRes.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie;
+        const rawCookies = typeof getSetCookie === 'function'
+          ? getSetCookie.call(cookieRes.headers)
+          : [cookieRes.headers.get('set-cookie') ?? ''].filter(Boolean);
+        const cookie = rawCookies
+          .map((c) => c.split(';')[0]?.trim())
+          .filter(Boolean)
+          .join('; ');
+
+        if (!cookie) return null;
+
+        const crumbRes = await fetch('https://query1.finance.yahoo.com/v1/test/getcrumb', {
+          headers: {
+            'User-Agent': BROWSER_USER_AGENT,
+            Cookie: cookie,
+            Accept: 'text/plain',
+          },
+          signal: AbortSignal.timeout(5000),
+        });
+
+        if (!crumbRes.ok) return null;
+        const crumb = (await crumbRes.text()).trim();
+        if (!crumb || crumb.startsWith('<')) return null;
+
+        yahooAuthCache = {
+          cookie,
+          crumb,
+          expiresAt: Date.now() + 25 * 60 * 1000,
+        };
+        return { cookie, crumb };
+      } catch {
+        return null;
+      } finally {
+        yahooAuthPromise = null;
+      }
+    })();
+
+    return yahooAuthPromise;
+  }
 
   function getMarketTimeZone(marketRegion: 'US' | 'India' | 'Crypto'): string {
     if (marketRegion === 'India') return 'Asia/Kolkata';
@@ -748,14 +814,32 @@ async function startServer() {
     const hosts = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'];
     for (const host of hosts) {
       try {
-        const url = `https://${host}/v8/finance/chart/${encodeURIComponent(meta.yahooSymbol || meta.symbol)}?interval=${tf.yahooInterval}&range=${tf.yahooRange}`;
-        const res = await fetch(url, {
+        const baseUrl = `https://${host}/v8/finance/chart/${encodeURIComponent(meta.yahooSymbol || meta.symbol)}?interval=${tf.yahooInterval}&range=${tf.yahooRange}`;
+        let res = await fetch(baseUrl, {
           headers: {
-            'User-Agent': 'Mozilla/5.0 (compatible; CandleCoach/1.0)',
-            Accept: 'application/json',
+            'User-Agent': BROWSER_USER_AGENT,
+            Accept: 'application/json,text/plain,*/*',
+            'Accept-Language': 'en-US,en;q=0.9',
           },
           signal: AbortSignal.timeout(7500),
         });
+
+        if (res.status === 401 || res.status === 403) {
+          const auth = await getYahooAuth(true);
+          if (auth) {
+            const crumbUrl = `${baseUrl}&crumb=${encodeURIComponent(auth.crumb)}`;
+            res = await fetch(crumbUrl, {
+              headers: {
+                'User-Agent': BROWSER_USER_AGENT,
+                Cookie: auth.cookie,
+                Accept: 'application/json,text/plain,*/*',
+                'Accept-Language': 'en-US,en;q=0.9',
+              },
+              signal: AbortSignal.timeout(7500),
+            });
+          }
+        }
+
         if (!res.ok) continue;
         const json = (await res.json()) as {
           chart?: {
@@ -830,7 +914,7 @@ async function startServer() {
         }
 
         const recent = candles.slice(-tf.maxCandles);
-        if (recent.length >= 5) {
+        if (recent.length >= 1) {
           const livePrice = chartMeta?.regularMarketPrice;
           if (typeof livePrice === 'number' && Number.isFinite(livePrice) && livePrice > 0) {
             const last = recent[recent.length - 1];
@@ -928,8 +1012,9 @@ async function startServer() {
         const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(rawQuery)}&quotesCount=10&newsCount=0&enableFuzzyQuery=true`;
         const upstream = await fetch(url, {
           headers: {
-            'User-Agent': 'Mozilla/5.0 (compatible; CandleCoach/1.0)',
-            Accept: 'application/json',
+            'User-Agent': BROWSER_USER_AGENT,
+            Accept: 'application/json,text/plain,*/*',
+            'Accept-Language': 'en-US,en;q=0.9',
           },
           signal: AbortSignal.timeout(6000),
         });
@@ -1073,10 +1158,18 @@ async function startServer() {
         expiresAt: Date.now() + 15_000,
         payload,
       });
+      staleMarketCache.set(cacheKey, payload);
 
       res.json(payload);
     } catch (error) {
       console.error('Market candles route error:', error);
+      const symbolParam = typeof req.query.symbol === 'string' ? req.query.symbol.trim().toUpperCase() : 'AAPL';
+      const timeframeParam = typeof req.query.timeframe === 'string' ? req.query.timeframe.toLowerCase() : '1h';
+      const stale = staleMarketCache.get(`${symbolParam}:${timeframeParam}`);
+      if (stale) {
+        res.json(stale);
+        return;
+      }
       res.status(502).json({
         error: error instanceof Error ? error.message : 'Unable to fetch live market candlesticks.',
       });
@@ -1095,6 +1188,7 @@ async function startServer() {
   }
 
   const quoteCache = new Map<string, { expiresAt: number; quote: MarketQuoteItem }>();
+  const staleQuoteCache = new Map<string, MarketQuoteItem>();
 
   async function fetchSingleQuote(meta: MarketSymbolConfig): Promise<MarketQuoteItem> {
     const cached = quoteCache.get(meta.symbol);
@@ -1133,28 +1227,37 @@ async function startServer() {
     }
 
     const tf15m = TIMEFRAME_ALLOWLIST.get('15m')!;
-    const feed =
-      meta.assetType === 'Crypto'
-        ? await fetchCryptoCandles(meta, tf15m)
-        : await fetchStockCandles(meta, tf15m);
-    const lastPrice = feed.candles[feed.candles.length - 1]?.close ?? 0;
-    if (!Number.isFinite(lastPrice) || lastPrice <= 0) {
-      throw new Error(`No live price available for ${meta.symbol}`);
-    }
+    try {
+      const feed =
+        meta.assetType === 'Crypto'
+          ? await fetchCryptoCandles(meta, tf15m)
+          : await fetchStockCandles(meta, tf15m);
+      const lastPrice = feed.candles[feed.candles.length - 1]?.close ?? 0;
+      if (!Number.isFinite(lastPrice) || lastPrice <= 0) {
+        throw new Error(`No live price available for ${meta.symbol}`);
+      }
 
-    const resolvedCurrency = feed.detectedCurrency ?? meta.currency;
-    const quote: MarketQuoteItem = {
-      symbol: meta.symbol,
-      name: feed.detectedName ?? meta.name,
-      assetType: meta.assetType,
-      marketRegion: resolvedCurrency === 'INR' ? 'India' : meta.marketRegion,
-      currency: resolvedCurrency,
-      price: lastPrice,
-      source: feed.source,
-      updatedAt: new Date().toISOString(),
-    };
-    quoteCache.set(meta.symbol, { expiresAt: Date.now() + 10_000, quote });
-    return quote;
+      const resolvedCurrency = feed.detectedCurrency ?? meta.currency;
+      const quote: MarketQuoteItem = {
+        symbol: meta.symbol,
+        name: feed.detectedName ?? meta.name,
+        assetType: meta.assetType,
+        marketRegion: resolvedCurrency === 'INR' ? 'India' : meta.marketRegion,
+        currency: resolvedCurrency,
+        price: lastPrice,
+        source: feed.source,
+        updatedAt: new Date().toISOString(),
+      };
+      quoteCache.set(meta.symbol, { expiresAt: Date.now() + 15_000, quote });
+      staleQuoteCache.set(meta.symbol, quote);
+      return quote;
+    } catch (err) {
+      const stale = staleQuoteCache.get(meta.symbol);
+      if (stale) {
+        return stale;
+      }
+      throw err;
+    }
   }
 
   app.get('/api/market-quotes', async (req: Request, res: Response) => {
@@ -1189,21 +1292,25 @@ async function startServer() {
         requestedConfigs.forEach((cfg) => quoteCache.delete(cfg.symbol));
       }
 
-      const settled = await Promise.allSettled(
-        requestedConfigs.map((cfg) => fetchSingleQuote(cfg))
-      );
-
       const quotes: Record<string, MarketQuoteItem> = {};
       const failedSymbols: string[] = [];
 
-      settled.forEach((outcome, index) => {
-        const sym = requestedConfigs[index].symbol;
-        if (outcome.status === 'fulfilled') {
-          quotes[sym] = outcome.value;
-        } else {
-          failedSymbols.push(sym);
-        }
-      });
+      // Process in small batches of 3 to avoid upstream rate limits on cloud IPs
+      const BATCH_SIZE = 3;
+      for (let i = 0; i < requestedConfigs.length; i += BATCH_SIZE) {
+        const batch = requestedConfigs.slice(i, i + BATCH_SIZE);
+        const settled = await Promise.allSettled(
+          batch.map((cfg) => fetchSingleQuote(cfg))
+        );
+        settled.forEach((outcome, idx) => {
+          const sym = batch[idx].symbol;
+          if (outcome.status === 'fulfilled') {
+            quotes[sym] = outcome.value;
+          } else {
+            failedSymbols.push(sym);
+          }
+        });
+      }
 
       res.json({
         quotes,

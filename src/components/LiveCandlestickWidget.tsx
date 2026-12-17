@@ -256,6 +256,7 @@ export function LiveCandlestickWidget({
   const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
   const [tickDirection, setTickDirection] = useState<'up' | 'down' | null>(null);
   const prevPriceRef = useRef<number | null>(null);
+  const fetchSeqRef = useRef<number>(0);
 
   const [showAlertForm, setShowAlertForm] = useState(false);
   const [highInput, setHighInput] = useState('');
@@ -316,6 +317,8 @@ export function LiveCandlestickWidget({
 
   const fetchCandles = useCallback(
     async (mode: 'initial' | 'manual' | 'silentLive' = 'initial') => {
+      const seq = ++fetchSeqRef.current;
+
       if (mode === 'manual') {
         setRefreshing(true);
       } else if (mode === 'initial') {
@@ -341,6 +344,10 @@ export function LiveCandlestickWidget({
           `/api/market-candles?${params.toString()}`,
           { fallbackError: 'Could not load live candles.', retryOnHtml: mode !== 'silentLive' }
         );
+
+        if (seq !== fetchSeqRef.current) {
+          return;
+        }
 
         const prevPrice = prevPriceRef.current;
         if (prevPrice !== null && json.lastPrice !== prevPrice) {
@@ -382,12 +389,17 @@ export function LiveCandlestickWidget({
           onPriceObserved(json.symbol, json.lastPrice);
         }
       } catch (err) {
+        if (seq !== fetchSeqRef.current) {
+          return;
+        }
         if (mode !== 'silentLive') {
           setError(err instanceof Error ? err.message : 'Unable to reach market data.');
         }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (seq === fetchSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [selection.symbol, selection.timeframe, viewMode, sessionInfo.isLiveActive, onAddCustomMarket, onPriceObserved]
