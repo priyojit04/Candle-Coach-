@@ -19,11 +19,8 @@ import {
   Check,
   Clock,
   Loader2,
-  Lock,
-  Pause,
   Pin,
   PinOff,
-  Play,
   Plus,
   Radio,
   RefreshCw,
@@ -175,19 +172,11 @@ export function LiveCandlestickWidget({
     [selection.symbol, customMarkets]
   );
   const [regionFilter, setRegionFilter] = useState<MarketRegion>(symbolMeta.marketRegion);
-  const [viewMode, setViewMode] = useState<ChartViewMode>(() =>
-    selection.timeframe.endsWith('_range') ? 'history' : 'live'
-  );
-  const [autoStream, setAutoStream] = useState<boolean>(true);
   const [nowClock, setNowClock] = useState<Date>(() => new Date());
 
   useEffect(() => {
     setRegionFilter(symbolMeta.marketRegion);
   }, [symbolMeta.marketRegion]);
-
-  useEffect(() => {
-    setViewMode(selection.timeframe.endsWith('_range') ? 'history' : 'live');
-  }, [selection.timeframe]);
 
   // 1-second local exchange clock ticker
   useEffect(() => {
@@ -199,6 +188,49 @@ export function LiveCandlestickWidget({
     () => getMarketSessionInfo(symbolMeta.marketRegion, nowClock),
     [symbolMeta.marketRegion, nowClock]
   );
+
+  const [viewMode, setViewMode] = useState<ChartViewMode>(() =>
+    !getMarketSessionInfo(symbolMeta.marketRegion).isLiveActive ||
+    selection.timeframe.endsWith('_range')
+      ? 'history'
+      : 'live'
+  );
+  const prevLiveActiveRef = useRef<boolean | null>(null);
+
+  useEffect(() => {
+    const isLiveNow = sessionInfo.isLiveActive;
+    const wasLive = prevLiveActiveRef.current;
+    prevLiveActiveRef.current = isLiveNow;
+
+    if (!isLiveNow) {
+      // Market is closed: never show Live mode; automatically show History
+      setViewMode('history');
+      if (!selection.timeframe.endsWith('_range')) {
+        const mappedHistory: MarketTimeframe =
+          selection.timeframe === '1h' ? '1mo_range' : '1w_range';
+        onSelectionChange({ symbol: selection.symbol, timeframe: mappedHistory });
+      }
+      return;
+    }
+
+    // Market just opened (clock crossed open time or switched from a closed market to an open market)
+    if (wasLive === false) {
+      setViewMode('live');
+      if (selection.timeframe.endsWith('_range')) {
+        const mappedLive: MarketTimeframe =
+          selection.timeframe === '1w_range' ? '5m' : '15m';
+        onSelectionChange({ symbol: selection.symbol, timeframe: mappedLive });
+      }
+      return;
+    }
+
+    setViewMode(selection.timeframe.endsWith('_range') ? 'history' : 'live');
+  }, [
+    sessionInfo.isLiveActive,
+    selection.symbol,
+    selection.timeframe,
+    onSelectionChange,
+  ]);
 
   const allMarkets = useMemo(
     () => [...TRACKED_MARKETS, ...customMarkets],
@@ -379,16 +411,16 @@ export function LiveCandlestickWidget({
     return () => window.clearTimeout(t);
   }, [tickDirection]);
 
-  // Fast live polling every 5s when in Live Mode + exchange is open + autoStream enabled
+  // Fast automatic live polling every 5s strictly when exchange is open and viewing Live
   useEffect(() => {
-    if (viewMode !== 'live' || !autoStream || !sessionInfo.isLiveActive) {
+    if (viewMode !== 'live' || !sessionInfo.isLiveActive) {
       return;
     }
     const timer = window.setInterval(() => {
       void fetchCandles('silentLive');
     }, LIVE_POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [viewMode, autoStream, sessionInfo.isLiveActive, fetchCandles]);
+  }, [viewMode, sessionInfo.isLiveActive, fetchCandles]);
 
   useEffect(() => {
     setAlertError('');
@@ -541,6 +573,9 @@ export function LiveCandlestickWidget({
   };
 
   const handleSwitchMode = (nextMode: ChartViewMode) => {
+    if (nextMode === 'live' && !sessionInfo.isLiveActive) {
+      return;
+    }
     setViewMode(nextMode);
     setPinnedIdx(null);
     if (nextMode === 'live') {
@@ -673,9 +708,8 @@ export function LiveCandlestickWidget({
       })
     : '';
 
-  const activeTimeframes = viewMode === 'live' ? LIVE_TIMEFRAMES : HISTORY_TIMEFRAMES;
-  const isLiveRunning = sessionInfo.isLiveActive && autoStream;
-  const liveTimeframesLocked = viewMode === 'live' && !isLiveRunning;
+  const effectiveViewMode: ChartViewMode = sessionInfo.isLiveActive ? viewMode : 'history';
+  const activeTimeframes = effectiveViewMode === 'live' ? LIVE_TIMEFRAMES : HISTORY_TIMEFRAMES;
   const liveLineY =
     d3Geometry &&
     data &&
@@ -757,41 +791,50 @@ export function LiveCandlestickWidget({
         </div>
       </div>
 
-      {/* Row 2: Groww/Upstox Style Mode Toggle (Live vs History) + Timeframes + Actions */}
+      {/* Row 2: Automatic Live (only during open market hours) + History Timeframes + Actions */}
       <div className="mt-3.5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Live vs History Mode Switcher */}
-          <div
-            role="group"
-            aria-label="Chart mode: Live or History"
-            className="cc-panel-inset flex items-center gap-1 rounded-xl p-1"
-          >
-            <button
-              type="button"
-              onClick={() => handleSwitchMode('live')}
-              className={`cc-pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold whitespace-nowrap cursor-pointer ${
-                viewMode === 'live'
-                  ? 'bg-[#14532D]/75 text-[#86EFAC] shadow-sm border border-[#22C55E]/40'
-                  : 'text-[#94A3B8] hover:text-[#F8FAFC]'
-              }`}
+          {/* Live vs History Mode Switcher — Live only appears when the market is actually Live */}
+          {sessionInfo.isLiveActive ? (
+            <div
+              role="group"
+              aria-label="Chart mode: Live or History"
+              className="cc-panel-inset flex items-center gap-1 rounded-xl p-1"
             >
-              <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Live</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchMode('live')}
+                className={`cc-pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                  effectiveViewMode === 'live'
+                    ? 'bg-[#14532D]/75 text-[#86EFAC] shadow-sm border border-[#22C55E]/40'
+                    : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                }`}
+              >
+                <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Live</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => handleSwitchMode('history')}
-              className={`cc-pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold whitespace-nowrap cursor-pointer ${
-                viewMode === 'history'
-                  ? 'bg-[#1E293B] text-[#F8FAFC] shadow-sm border border-[#334663]'
-                  : 'text-[#94A3B8] hover:text-[#F8FAFC]'
-              }`}
-            >
-              <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>History</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => handleSwitchMode('history')}
+                className={`cc-pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                  effectiveViewMode === 'history'
+                    ? 'bg-[#1E293B] text-[#F8FAFC] shadow-sm border border-[#334663]'
+                    : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                }`}
+              >
+                <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>History</span>
+              </button>
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-2 px-1 text-xs text-[#94A3B8]">
+              <Calendar className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
+              <span className="font-medium text-[#CBD5E1]">History</span>
+              <span aria-hidden="true">·</span>
+              <span>Live opens at {sessionInfo.hoursLabel.split('–')[0]?.trim()} ({sessionInfo.countdownLabel})</span>
+            </div>
+          )}
 
           {/* Timeframe / Range Selector */}
           <div
@@ -801,72 +844,37 @@ export function LiveCandlestickWidget({
           >
             {activeTimeframes.map((tf) => {
               const active = selection.timeframe === tf.id;
-              const disabled = liveTimeframesLocked;
-              const lockedTitle = !sessionInfo.isLiveActive
-                ? `${tf.hint} · Works only while this market is Live (${sessionInfo.hoursLabel})`
-                : `${tf.hint} · Turn Live ON to switch live intervals`;
-
               return (
                 <button
-                  key={`${viewMode}-${tf.id}`}
+                  key={`${effectiveViewMode}-${tf.id}`}
                   type="button"
-                  disabled={disabled}
-                  title={disabled ? lockedTitle : tf.hint}
-                  onClick={() => {
-                    if (disabled) return;
-                    onSelectionChange({ symbol: selection.symbol, timeframe: tf.id });
-                  }}
-                  className={`min-h-[34px] rounded-lg px-2.5 py-1 font-mono text-xs font-medium whitespace-nowrap shrink-0 ${
-                    disabled
-                      ? active
-                        ? 'cursor-not-allowed bg-[#1E293B]/60 text-[#64748B] opacity-75'
-                        : 'cursor-not-allowed text-[#475569] opacity-55'
-                      : active
-                        ? 'cc-pressable cursor-pointer bg-[#1E293B] text-[#F8FAFC] shadow-sm'
-                        : 'cc-pressable cursor-pointer text-[#94A3B8] hover:text-[#F8FAFC]'
+                  title={tf.hint}
+                  onClick={() =>
+                    onSelectionChange({ symbol: selection.symbol, timeframe: tf.id })
+                  }
+                  className={`cc-pressable min-h-[34px] rounded-lg px-2.5 py-1 font-mono text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'bg-[#1E293B] text-[#F8FAFC] shadow-sm'
+                      : 'text-[#94A3B8] hover:text-[#F8FAFC]'
                   }`}
                 >
                   {tf.label}
                 </button>
               );
             })}
-            {liveTimeframesLocked && (
-              <span
-                className="inline-flex items-center gap-1 px-2 text-[11px] text-[#94A3B8] whitespace-nowrap"
-                title={
-                  !sessionInfo.isLiveActive
-                    ? 'Live intervals unlock only when the exchange is live'
-                    : 'Live stream paused'
-                }
-              >
-                <Lock className="h-3 w-3 text-[#64748B]" aria-hidden="true" />
-                <span>{sessionInfo.isLiveActive ? 'Live paused' : 'Live only when open'}</span>
-              </span>
-            )}
           </div>
 
-          {viewMode === 'live' && sessionInfo.isLiveActive && (
+          {!sessionInfo.isLiveActive && activeRegion !== 'Crypto' && (
             <button
               type="button"
-              onClick={() => setAutoStream((prev) => !prev)}
-              aria-pressed={autoStream}
-              className={`cc-pressable inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
-                autoStream
-                  ? 'border-[#166534] bg-[#14532D]/45 text-[#86EFAC]'
-                  : 'border-[#1E293B] bg-[#090F1A] text-[#CBD5E1] hover:border-[#4ADE80] hover:text-[#F8FAFC]'
-              }`}
+              onClick={() => {
+                setRegionFilter('Crypto');
+                onSelectionChange({ symbol: 'BTC-USD', timeframe: '1m' });
+              }}
+              className="cc-pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#166534] bg-[#14532D]/40 px-3 py-1 text-xs font-medium text-[#86EFAC] hover:bg-[#14532D]/65 cursor-pointer whitespace-nowrap shrink-0"
             >
-              {autoStream ? (
-                <>
-                  <Pause className="h-3 w-3" aria-hidden="true" />
-                  <span>Live ON · 5s</span>
-                </>
-              ) : (
-                <>
-                  <Play className="h-3 w-3 text-[#4ADE80]" aria-hidden="true" />
-                  <span>Start Live</span>
-                </>
-              )}
+              <Radio className="h-3 w-3" aria-hidden="true" />
+              <span>Watch 24/7 Crypto Live</span>
             </button>
           )}
         </div>
@@ -1057,41 +1065,7 @@ export function LiveCandlestickWidget({
         </div>
       </div>
 
-      {/* Market Closed Banner when user views Live Mode outside exchange hours */}
-      {viewMode === 'live' && !sessionInfo.isLiveActive && (
-        <div className="cc-card-enter cc-panel-inset mt-4 flex flex-col justify-between gap-3 rounded-xl border-[#334663] px-4 py-3 sm:flex-row sm:items-center">
-          <div className="space-y-0.5 text-xs">
-            <p className="font-semibold text-[#E2E8F0]">
-              {sessionInfo.statusLabel} · Live timeframes (1m, 5m, 15m, 1H) locked
-            </p>
-            <p className="text-[#94A3B8]">
-              Regular hours are <span className="font-mono text-[#CBD5E1]">{sessionInfo.hoursLabel}</span> ({sessionInfo.countdownLabel}). Showing last close — use History (1W–5Y) anytime or switch to 24/7 Crypto.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => handleSwitchMode('history')}
-              className="cc-panel cc-pressable rounded-lg px-3 py-1.5 text-xs font-medium text-[#CBD5E1] hover:border-[#4ADE80] hover:text-[#F8FAFC] cursor-pointer whitespace-nowrap"
-            >
-              View History (1W–5Y)
-            </button>
-            {activeRegion !== 'Crypto' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setRegionFilter('Crypto');
-                  setAutoStream(true);
-                  onSelectionChange({ symbol: 'BTC-USD', timeframe: '1m' });
-                }}
-                className="cc-pressable rounded-lg border border-[#166534] bg-[#14532D]/45 px-3 py-1.5 text-xs font-medium text-[#86EFAC] hover:bg-[#14532D]/70 cursor-pointer whitespace-nowrap"
-              >
-                Watch 24/7 Crypto Live
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+      {/* Market Closed Banner intentionally omitted: closed markets automatically display History (1W–5Y) */}
 
       {/* Inline Price Alert Trigger Form */}
       {showAlertForm && onCreateAlert && (
@@ -1581,7 +1555,7 @@ export function LiveCandlestickWidget({
             {/* Session Stats / Historical Period Strip */}
             {data && (
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#1E293B]/80 pt-2.5 font-mono text-[11px] tabular-nums text-[#94A3B8]">
-                {viewMode === 'live' ? (
+                {effectiveViewMode === 'live' ? (
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                     {data.sessionOpen !== undefined && (
                       <span>
@@ -1646,11 +1620,9 @@ export function LiveCandlestickWidget({
                 )}
 
                 <span className="text-[#64748B]">
-                  {viewMode === 'history'
+                  {effectiveViewMode === 'history'
                     ? 'Click or tap any candle to pin date'
-                    : sessionInfo.isLiveActive && autoStream
-                      ? 'Streaming live every 5s'
-                      : 'Click any candle to pin'}
+                    : 'Streaming live every 5s'}
                 </span>
               </div>
             )}
