@@ -9,31 +9,62 @@ import {
   searchMarkets,
 } from '../../server/marketService.ts';
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
+interface NetlifyEvent {
+  path: string;
+  rawUrl?: string;
+  rawQuery?: string;
+  httpMethod: string;
+  headers: Record<string, string | undefined>;
+  queryStringParameters?: Record<string, string | undefined> | null;
+  body?: string | null;
+  isBase64Encoded?: boolean;
+}
+
+interface NetlifyResponse {
+  statusCode: number;
+  headers: Record<string, string>;
+  body: string;
+}
+
+function jsonResponse(body: unknown, status = 200): NetlifyResponse {
+  return {
+    statusCode: status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
     },
-  });
+    body: JSON.stringify(body),
+  };
 }
 
-export default async function handler(req: Request): Promise<Response> {
-  const url = new URL(req.url);
-  const routePath =
-    url.pathname
+function extractRoutePath(event: NetlifyEvent): string {
+  let pathname = event.path || '/';
+  if (event.rawUrl) {
+    try {
+      pathname = new URL(event.rawUrl).pathname;
+    } catch {
+      // keep event.path
+    }
+  }
+  return (
+    pathname
       .replace(/^\/\.netlify\/functions\/api/, '')
-      .replace(/^\/api/, '') || '/';
+      .replace(/^\/api/, '') || '/'
+  );
+}
 
-  if (req.method === 'GET' && routePath === '/health') {
+export const handler = async (event: NetlifyEvent): Promise<NetlifyResponse> => {
+  const method = (event.httpMethod || 'GET').toUpperCase();
+  const routePath = extractRoutePath(event);
+  const qs = event.queryStringParameters ?? {};
+
+  if (method === 'GET' && routePath === '/health') {
     return jsonResponse({ ok: true });
   }
 
-  if (req.method === 'GET' && routePath === '/market-search') {
+  if (method === 'GET' && routePath === '/market-search') {
     try {
-      const q = url.searchParams.get('q') ?? '';
-      const payload = await searchMarkets(q);
+      const payload = await searchMarkets(qs.q ?? '');
       return jsonResponse(payload, 200);
     } catch (error) {
       console.error('Netlify market-search error:', error);
@@ -41,21 +72,21 @@ export default async function handler(req: Request): Promise<Response> {
     }
   }
 
-  if (req.method === 'GET' && routePath === '/market-candles') {
+  if (method === 'GET' && routePath === '/market-candles') {
     const result = await getMarketCandles({
-      symbol: url.searchParams.get('symbol') ?? undefined,
-      timeframe: url.searchParams.get('timeframe') ?? undefined,
-      refresh: url.searchParams.get('refresh') === '1',
-      live: url.searchParams.get('live') === '1',
+      symbol: qs.symbol,
+      timeframe: qs.timeframe,
+      refresh: qs.refresh === '1',
+      live: qs.live === '1',
     });
     return jsonResponse(result.body, result.status);
   }
 
-  if (req.method === 'GET' && routePath === '/market-quotes') {
+  if (method === 'GET' && routePath === '/market-quotes') {
     try {
       const result = await getMarketQuotes({
-        symbols: url.searchParams.get('symbols') ?? undefined,
-        refresh: url.searchParams.get('refresh') === '1',
+        symbols: qs.symbols,
+        refresh: qs.refresh === '1',
       });
       return jsonResponse(result.body, result.status);
     } catch (error) {
@@ -64,9 +95,19 @@ export default async function handler(req: Request): Promise<Response> {
     }
   }
 
-  if (req.method === 'POST' && routePath === '/analyze') {
+  if (method === 'POST' && routePath === '/analyze') {
     try {
-      const formData = await req.formData();
+      const bodyBuffer = event.body
+        ? Buffer.from(event.body, event.isBase64Encoded ? 'base64' : 'utf8')
+        : Buffer.alloc(0);
+      const contentType = event.headers['content-type'] || event.headers['Content-Type'] || '';
+      const webReq = new Request('https://localhost/api/analyze', {
+        method: 'POST',
+        headers: contentType ? { 'content-type': contentType } : undefined,
+        body: bodyBuffer,
+      });
+
+      const formData = await webReq.formData();
       const chart = formData.get('chart');
       if (!chart || typeof chart === 'string') {
         return jsonResponse({ error: 'Please upload a chart image.' }, 400);
@@ -93,4 +134,4 @@ export default async function handler(req: Request): Promise<Response> {
   }
 
   return jsonResponse({ error: 'API endpoint not found.' }, 404);
-}
+};

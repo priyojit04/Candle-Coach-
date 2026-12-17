@@ -35,6 +35,7 @@ import type {
 } from '../types';
 import { formatMarketPrice } from '../utils/liveChartSnapshot';
 import { safeFetchJson } from '../utils/safeFetchJson';
+import { searchMarketsFallback } from '../utils/clientMarketFallback';
 import { roundPriceForAsset } from '../utils/priceAlerts';
 
 const DIRECT_TICKER_RE = /^(\^[A-Z0-9._-]{1,12}|[A-Z0-9]{1,15}([.-][A-Z0-9]{1,6})?)$/;
@@ -133,7 +134,7 @@ export function AlertsView({
         setSearchResults(Array.isArray(json.results) ? json.results : []);
       } catch {
         if (!controller.signal.aborted) {
-          setSearchResults([]);
+          setSearchResults(searchMarketsFallback(trimmed));
         }
       } finally {
         if (!controller.signal.aborted) {

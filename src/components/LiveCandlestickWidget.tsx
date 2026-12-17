@@ -59,7 +59,10 @@ import {
   getMarketSessionInfo,
 } from '../utils/marketHours';
 import { ApiResponseError, safeFetchJson } from '../utils/safeFetchJson';
-import { fetchDirectCryptoCandles } from '../utils/clientMarketFallback';
+import {
+  fetchDirectMarketCandles,
+  searchMarketsFallback,
+} from '../utils/clientMarketFallback';
 import { ChargingBullGraphic } from './ChargingBullArt';
 import { roundPriceForAsset } from '../utils/priceAlerts';
 
@@ -301,7 +304,7 @@ export function LiveCandlestickWidget({
         setSearchResults(Array.isArray(json.results) ? json.results : []);
       } catch {
         if (!controller.signal.aborted) {
-          setSearchResults([]);
+          setSearchResults(searchMarketsFallback(trimmed));
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -349,15 +352,15 @@ export function LiveCandlestickWidget({
           );
         } catch (primaryErr) {
           if (primaryErr instanceof ApiResponseError && primaryErr.isHtml) {
-            const directCrypto = await fetchDirectCryptoCandles(
+            const directData = await fetchDirectMarketCandles(
               selection.symbol,
               selection.timeframe
             );
-            if (directCrypto) {
-              json = directCrypto;
+            if (directData) {
+              json = directData;
             } else {
               throw new Error(
-                'Live stock data API is not active on this static deployment. Deploy with Netlify Functions (netlify.toml) or run the Node.js server to view US & India stocks.'
+                `Could not load candle data for ${selection.symbol}. Please check the ticker symbol or try again.`
               );
             }
           } else {

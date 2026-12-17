@@ -846,9 +846,251 @@ async function fetchStockCandles(
     }
   }
 
+  if (meta.marketRegion === 'India') {
+    const mcResult = await fetchIndiaStockCandlesMoneycontrol(meta, tf);
+    if (mcResult) return mcResult;
+  }
+
+  if (meta.marketRegion === 'US') {
+    const cnbcResult = await fetchUsStockCandlesCnbc(meta, tf);
+    if (cnbcResult) return cnbcResult;
+  }
+
   throw new Error(
     `Could not load live candle data for ${meta.symbol}. Check the ticker symbol (for India NSE add .NS, e.g. TATAMOTORS.NS).`
   );
+}
+
+function getCnbcChartPeriod(tf: TimeframeConfig): string {
+  switch (tf.id) {
+    case '1m':
+    case '5m':
+      return '1D';
+    case '15m':
+    case '1h':
+    case '1w_range':
+      return '5D';
+    case '1mo_range':
+      return '1M';
+    case '3mo_range':
+      return '3M';
+    case '1y_range':
+      return '1Y';
+    case '5y_range':
+      return '5Y';
+  }
+}
+
+async function fetchUsStockCandlesCnbc(
+  meta: MarketSymbolConfig,
+  tf: TimeframeConfig
+): Promise<StockFeedResult | null> {
+  try {
+    const period = getCnbcChartPeriod(tf);
+    const url = `https://ts-api.cnbc.com/harmony/app/charts/${period}.json?symbol=${encodeURIComponent(
+      meta.symbol.toUpperCase()
+    )}`;
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': BROWSER_USER_AGENT,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(7000),
+    });
+
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      barData?: {
+        companyName?: string;
+        exchange?: { name?: string } | null;
+        priceBars?: Array<{
+          open?: string | number;
+          high?: string | number;
+          low?: string | number;
+          close?: string | number;
+          volume?: number;
+          tradeTimeinMills?: number;
+        }>;
+      };
+    };
+
+    const bars = json.barData?.priceBars ?? [];
+    if (bars.length === 0) return null;
+
+    const candles: OhlcCandle[] = [];
+    for (const bar of bars) {
+      const tsMs = bar.tradeTimeinMills;
+      const open = Number(bar.open);
+      const high = Number(bar.high);
+      const low = Number(bar.low);
+      const close = Number(bar.close);
+      const vol = typeof bar.volume === 'number' && Number.isFinite(bar.volume) ? bar.volume : 0;
+
+      if (
+        typeof tsMs === 'number' &&
+        Number.isFinite(tsMs) &&
+        Number.isFinite(open) &&
+        Number.isFinite(high) &&
+        Number.isFinite(low) &&
+        Number.isFinite(close) &&
+        high >= low
+      ) {
+        const tsSec = Math.floor(tsMs / 1000);
+        candles.push({
+          timestamp: tsSec,
+          label: formatCandleLabel(tsSec, tf.id, 'US'),
+          open: Number(open.toFixed(2)),
+          high: Number(high.toFixed(2)),
+          low: Number(low.toFixed(2)),
+          close: Number(close.toFixed(2)),
+          volume: vol > 0 ? vol : 0,
+        });
+      }
+    }
+
+    const recent = candles.slice(-tf.maxCandles);
+    if (recent.length === 0) return null;
+
+    const highs = recent.map((c) => c.high);
+    const lows = recent.map((c) => c.low);
+    const prevClose = recent.length >= 2 ? recent[recent.length - 2].close : recent[0].open;
+    const exchangeName = json.barData?.exchange?.name || meta.exchangeLabel;
+
+    return {
+      source: `${exchangeName} (CNBC)`,
+      candles: recent,
+      detectedName: meta.name !== meta.symbol ? meta.name : json.barData?.companyName || meta.symbol,
+      detectedCurrency: 'USD',
+      detectedExchange: exchangeName,
+      previousClose: prevClose,
+      sessionOpen: recent[0].open,
+      dayHigh: Math.max(...highs),
+      dayLow: Math.min(...lows),
+    };
+  } catch (err) {
+    console.warn('CNBC fallback error:', err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+function getMoneycontrolResolution(tf: TimeframeConfig): { resolution: string; lookbackSec: number } {
+  switch (tf.id) {
+    case '1m':
+      return { resolution: '1', lookbackSec: 2 * 86400 };
+    case '5m':
+      return { resolution: '5', lookbackSec: 5 * 86400 };
+    case '15m':
+      return { resolution: '15', lookbackSec: 7 * 86400 };
+    case '1h':
+      return { resolution: '60', lookbackSec: 30 * 86400 };
+    case '1w_range':
+      return { resolution: '30', lookbackSec: 7 * 86400 };
+    case '1mo_range':
+      return { resolution: 'D', lookbackSec: 45 * 86400 };
+    case '3mo_range':
+      return { resolution: 'D', lookbackSec: 110 * 86400 };
+    case '1y_range':
+      return { resolution: 'W', lookbackSec: 390 * 86400 };
+    case '5y_range':
+      return { resolution: 'M', lookbackSec: 1900 * 86400 };
+  }
+}
+
+async function fetchIndiaStockCandlesMoneycontrol(
+  meta: MarketSymbolConfig,
+  tf: TimeframeConfig
+): Promise<StockFeedResult | null> {
+  try {
+    const upper = meta.symbol.toUpperCase();
+    const isNifty = upper === '^NSEI';
+    if (!isNifty && !upper.endsWith('.NS')) {
+      return null;
+    }
+
+    const { resolution, lookbackSec } = getMoneycontrolResolution(tf);
+    const toSec = Math.floor(Date.now() / 1000);
+    const fromSec = toSec - lookbackSec;
+    const mcSymbol = isNifty ? 'in%3BNSX' : encodeURIComponent(upper.replace(/\.NS$/, ''));
+    const kind = isNifty ? 'index' : 'stock';
+    const url = `https://priceapi.moneycontrol.com/techCharts/indianMarket/${kind}/history?symbol=${mcSymbol}&resolution=${encodeURIComponent(
+      resolution
+    )}&from=${fromSec}&to=${toSec}&countback=${tf.maxCandles}`;
+
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': BROWSER_USER_AGENT,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(7000),
+    });
+
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      s?: string;
+      t?: number[];
+      o?: number[];
+      h?: number[];
+      l?: number[];
+      c?: number[];
+      v?: number[];
+    };
+
+    if (json.s !== 'ok' || !Array.isArray(json.t) || json.t.length === 0) {
+      return null;
+    }
+
+    const candles: OhlcCandle[] = [];
+    for (let i = 0; i < json.t.length; i++) {
+      const ts = json.t[i];
+      const open = json.o?.[i];
+      const high = json.h?.[i];
+      const low = json.l?.[i];
+      const close = json.c?.[i];
+      const vol = json.v?.[i] ?? 0;
+      if (
+        typeof ts === 'number' &&
+        typeof open === 'number' &&
+        typeof high === 'number' &&
+        typeof low === 'number' &&
+        typeof close === 'number' &&
+        Number.isFinite(open) &&
+        Number.isFinite(close) &&
+        high >= low
+      ) {
+        candles.push({
+          timestamp: ts,
+          label: formatCandleLabel(ts, tf.id, 'India'),
+          open: Number(open.toFixed(2)),
+          high: Number(high.toFixed(2)),
+          low: Number(low.toFixed(2)),
+          close: Number(close.toFixed(2)),
+          volume: typeof vol === 'number' && Number.isFinite(vol) && vol > 0 ? vol : 0,
+        });
+      }
+    }
+
+    const recent = candles.slice(-tf.maxCandles);
+    if (recent.length === 0) return null;
+
+    const highs = recent.map((c) => c.high);
+    const lows = recent.map((c) => c.low);
+    const prevClose = recent.length >= 2 ? recent[recent.length - 2].close : recent[0].open;
+
+    return {
+      source: 'NSE India (Moneycontrol)',
+      candles: recent,
+      detectedName: meta.name,
+      detectedCurrency: 'INR',
+      detectedExchange: 'NSE India',
+      previousClose: prevClose,
+      sessionOpen: recent[0].open,
+      dayHigh: Math.max(...highs),
+      dayLow: Math.min(...lows),
+    };
+  } catch (err) {
+    console.warn('Moneycontrol fallback error:', err instanceof Error ? err.message : err);
+    return null;
+  }
 }
 
 async function fetchCryptoCandles(

@@ -24,7 +24,8 @@ import {
   TRACKED_MARKETS,
 } from './data/markets';
 import { formatMarketPrice } from './utils/liveChartSnapshot';
-import { safeFetchJson } from './utils/safeFetchJson';
+import { ApiResponseError, safeFetchJson } from './utils/safeFetchJson';
+import { fetchDirectQuotesFallback } from './utils/clientMarketFallback';
 import {
   createAlertId,
   evaluateAlertsAgainstPrices,
@@ -163,16 +164,31 @@ export default function App() {
         params.set('symbols', Array.from(symbolSet).slice(0, 30).join(','));
         if (forceRefresh) params.set('refresh', '1');
 
-        const json = await safeFetchJson<{
-          quotes?: Partial<Record<MarketSymbol, MarketQuote>>;
-          checkedAt?: string;
-        }>(`/api/market-quotes?${params.toString()}`, { retryOnHtml: false });
-        if (json.quotes) {
-          setQuotes((prev) => ({ ...prev, ...json.quotes }));
-          setLastCheckedAt(json.checkedAt ?? new Date().toISOString());
+        let resolvedQuotes: Partial<Record<MarketSymbol, MarketQuote>> | undefined;
+        let resolvedCheckedAt: string | undefined;
+
+        try {
+          const json = await safeFetchJson<{
+            quotes?: Partial<Record<MarketSymbol, MarketQuote>>;
+            checkedAt?: string;
+          }>(`/api/market-quotes?${params.toString()}`, { retryOnHtml: false });
+          resolvedQuotes = json.quotes;
+          resolvedCheckedAt = json.checkedAt;
+        } catch (err) {
+          if (err instanceof ApiResponseError && err.isHtml) {
+            resolvedQuotes = await fetchDirectQuotesFallback(Array.from(symbolSet));
+            resolvedCheckedAt = new Date().toISOString();
+          } else {
+            throw err;
+          }
+        }
+
+        if (resolvedQuotes) {
+          setQuotes((prev) => ({ ...prev, ...resolvedQuotes }));
+          setLastCheckedAt(resolvedCheckedAt ?? new Date().toISOString());
 
           const priceMap: Partial<Record<MarketSymbol, number>> = {};
-          for (const [sym, q] of Object.entries(json.quotes)) {
+          for (const [sym, q] of Object.entries(resolvedQuotes)) {
             if (q && typeof q.price === 'number') {
               priceMap[sym as MarketSymbol] = q.price;
             }
