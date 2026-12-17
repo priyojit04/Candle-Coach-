@@ -23,6 +23,7 @@ import type {
 } from '../types';
 import { generateSampleChartFile, type SampleChartKind } from '../utils/sampleCharts';
 import { renderLiveCandlesToFile } from '../utils/liveChartSnapshot';
+import { formatTimeframeBadge } from '../utils/marketHours';
 import { safeFetchJson } from '../utils/safeFetchJson';
 import { LiveCandlestickWidget } from './LiveCandlestickWidget';
 
@@ -173,7 +174,7 @@ export function AnalyzeView({
         }
         await submitChartFile(
           snapshotFile,
-          `${payload.symbol} (${payload.timeframe.toUpperCase()} · ${payload.source})`
+          `${payload.symbol} (${formatTimeframeBadge(payload.timeframe)} · ${payload.source})`
         );
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to capture live chart.');
@@ -244,16 +245,16 @@ export function AnalyzeView({
           <div
             role="tablist"
             aria-label="Chart input source"
-            className="grid grid-cols-2 gap-1.5 rounded-lg border border-[#1E293B] bg-[#111927] p-1"
+            className="cc-panel grid grid-cols-2 gap-1.5 rounded-xl p-1.5"
           >
             <button
               type="button"
               role="tab"
               aria-selected={inputTab === 'upload'}
               onClick={() => setInputTab('upload')}
-              className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-md px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              className={`cc-pressable inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap cursor-pointer ${
                 inputTab === 'upload'
-                  ? 'bg-[#22C55E] font-semibold text-[#052E16]'
+                  ? 'cc-btn-primary font-semibold'
                   : 'text-[#94A3B8] hover:text-[#F8FAFC]'
               }`}
             >
@@ -266,9 +267,9 @@ export function AnalyzeView({
               role="tab"
               aria-selected={inputTab === 'live'}
               onClick={() => setInputTab('live')}
-              className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-md px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              className={`cc-pressable inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap cursor-pointer ${
                 inputTab === 'live'
-                  ? 'bg-[#22C55E] font-semibold text-[#052E16]'
+                  ? 'cc-btn-primary font-semibold'
                   : 'text-[#94A3B8] hover:text-[#F8FAFC]'
               }`}
             >
@@ -300,19 +301,27 @@ export function AnalyzeView({
                   setIsDragging(false);
                   pickFile(e.dataTransfer.files?.[0]);
                 }}
-                className={`flex min-h-[260px] flex-col items-center justify-center rounded-xl border-2 border-dashed p-5 text-center transition-all duration-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ADE80] ${
+                className={`group relative flex min-h-[260px] flex-col items-center justify-center overflow-hidden rounded-2xl border-2 border-dashed p-5 text-center transition-all duration-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ADE80] ${
                   isDragging
-                    ? 'scale-[1.01] border-[#4ADE80] bg-[#162235]'
-                    : 'border-[#2D3B55] bg-[#111927] hover:border-[#4ADE80]'
+                    ? 'scale-[1.01] border-[#4ADE80] bg-[#142236] shadow-[0_0_0_4px_rgba(34,197,94,0.12)]'
+                    : 'border-[#2B3A54] bg-[#101827] hover:border-[#4ADE80]/80 hover:bg-[#121C2E]'
                 }`}
               >
                 {previewUrl ? (
-                  <div className="w-full space-y-3">
-                    <img
-                      src={previewUrl}
-                      alt="Uploaded trading chart preview"
-                      className="mx-auto max-h-[320px] w-full rounded-lg border border-[#1E293B] bg-[#0B111B] object-contain"
-                    />
+                  <div className="relative w-full space-y-3">
+                    <div className="relative overflow-hidden rounded-xl border border-[#1E293B] bg-[#090F1A]">
+                      <img
+                        src={previewUrl}
+                        alt="Uploaded trading chart preview"
+                        className="mx-auto max-h-[320px] w-full object-contain"
+                      />
+                      {loading && (
+                        <div
+                          aria-hidden="true"
+                          className="cc-scanline pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-transparent via-[#4ADE80]/20 to-transparent"
+                        />
+                      )}
+                    </div>
                     {file && (
                       <p className="font-mono text-xs text-[#94A3B8] tabular-nums">
                         {file.name} · {formatFileSize(file.size)} · Click to replace
@@ -321,7 +330,7 @@ export function AnalyzeView({
                   </div>
                 ) : (
                   <div className="max-w-xs space-y-3">
-                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-lg border border-[#1E293B] bg-[#0B111B] text-[#4ADE80]">
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[#1E293B] bg-[#090F1A] text-[#4ADE80] transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:border-[#22C55E]/50">
                       <ImagePlus className="h-6 w-6" aria-hidden="true" />
                     </div>
                     <div>
@@ -349,7 +358,7 @@ export function AnalyzeView({
                   type="button"
                   disabled={!file || loading}
                   onClick={handleAnalyzeUpload}
-                  className="cc-pressable inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg bg-[#22C55E] px-5 py-2.5 text-sm font-semibold text-[#052E16] hover:bg-[#4ADE80] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ADE80]"
+                  className="cc-btn-primary inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ADE80]"
                 >
                   {loading ? (
                     <>
@@ -359,7 +368,7 @@ export function AnalyzeView({
                   ) : (
                     <>
                       <Sparkles className="h-4 w-4" aria-hidden="true" />
-                      <span>Analyze</span>
+                      <span>Analyze Chart</span>
                     </>
                   )}
                 </button>
@@ -369,7 +378,7 @@ export function AnalyzeView({
                     type="button"
                     disabled={loading}
                     onClick={handleClear}
-                    className="cc-pressable inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[#1E293B] bg-[#111927] px-4 py-2.5 text-sm font-medium text-[#CBD5E1] hover:border-[#334155] hover:text-[#F8FAFC] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ADE80]"
+                    className="cc-pressable cc-panel inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-medium text-[#CBD5E1] hover:border-[#334663] hover:text-[#F8FAFC] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ADE80]"
                   >
                     <RotateCcw className="h-4 w-4" aria-hidden="true" />
                     <span>Clear</span>
@@ -377,7 +386,7 @@ export function AnalyzeView({
                 )}
               </div>
 
-              <div className="rounded-xl border border-[#1E293B] bg-[#111927] p-4">
+              <div className="cc-panel rounded-2xl p-4">
                 <p className="text-xs font-medium text-[#94A3B8]">
                   Do not have a chart screenshot handy? Try a demo image:
                 </p>
@@ -386,7 +395,7 @@ export function AnalyzeView({
                     type="button"
                     disabled={loading}
                     onClick={() => handleLoadSample('bullish-bounce')}
-                    className="cc-pressable min-h-[40px] rounded-lg border border-[#24324A] bg-[#0B111B] px-3 py-2 text-xs font-medium text-[#CBD5E1] hover:border-[#4ADE80] hover:text-[#F8FAFC] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                    className="cc-pressable min-h-[40px] rounded-lg border border-[#1E293B] bg-[#090F1A] px-3 py-2 text-xs font-medium text-[#CBD5E1] hover:border-[#4ADE80] hover:text-[#F8FAFC] disabled:opacity-50 whitespace-nowrap cursor-pointer"
                   >
                     Load Bullish Bounce Sample
                   </button>
@@ -394,7 +403,7 @@ export function AnalyzeView({
                     type="button"
                     disabled={loading}
                     onClick={() => handleLoadSample('bearish-reversal')}
-                    className="cc-pressable min-h-[40px] rounded-lg border border-[#24324A] bg-[#0B111B] px-3 py-2 text-xs font-medium text-[#CBD5E1] hover:border-[#4ADE80] hover:text-[#F8FAFC] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                    className="cc-pressable min-h-[40px] rounded-lg border border-[#1E293B] bg-[#090F1A] px-3 py-2 text-xs font-medium text-[#CBD5E1] hover:border-[#4ADE80] hover:text-[#F8FAFC] disabled:opacity-50 whitespace-nowrap cursor-pointer"
                   >
                     Load Bearish Reversal Sample
                   </button>
@@ -420,7 +429,7 @@ export function AnalyzeView({
           {error && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-lg border border-[#7F1D1D] bg-[#450A0A]/50 p-3.5 text-sm text-[#FCA5A5]"
+              className="cc-card-enter flex items-start gap-2.5 rounded-xl border border-[#7F1D1D] bg-[#450A0A]/50 p-3.5 text-sm text-[#FCA5A5]"
             >
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{error}</span>
@@ -430,7 +439,7 @@ export function AnalyzeView({
 
         <section ref={resultSectionRef} aria-label="Analysis result" className="lg:col-span-6">
           {!loading && !result && (
-            <div className="rounded-xl border border-[#1E293B] bg-[#111927] p-6 sm:p-8">
+            <div className="cc-panel rounded-2xl p-6 sm:p-8">
               <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">
                 What your analysis card will show
               </h2>
@@ -458,7 +467,7 @@ export function AnalyzeView({
           {loading && (
             <div
               aria-live="polite"
-              className="cc-card-enter rounded-xl border border-[#1E293B] bg-[#111927] p-6 sm:p-8"
+              className="cc-card-enter cc-panel rounded-2xl p-6 sm:p-8"
             >
               <div className="flex items-center justify-between gap-4 border-b border-[#1E293B] pb-5">
                 <div className="flex items-center gap-3">
@@ -473,16 +482,16 @@ export function AnalyzeView({
               </div>
 
               <div className="mt-6 space-y-5">
-                <div className="cc-skeleton h-16 rounded-lg" />
-                <div className="cc-skeleton h-24 rounded-lg" />
-                <div className="cc-skeleton h-14 rounded-lg" />
-                <div className="cc-skeleton h-20 rounded-lg" />
+                <div className="cc-skeleton h-16 rounded-xl" />
+                <div className="cc-skeleton h-24 rounded-xl" />
+                <div className="cc-skeleton h-14 rounded-xl" />
+                <div className="cc-skeleton h-20 rounded-xl" />
               </div>
             </div>
           )}
 
           {!loading && result && !result.readable && (
-            <div className="cc-card-enter rounded-xl border border-[#78350F] bg-[#111927] p-6 sm:p-8">
+            <div className="cc-card-enter cc-panel rounded-2xl border-[#78350F] p-6 sm:p-8">
               <div className="flex items-start gap-3">
                 <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#FBBF24]" aria-hidden="true" />
                 <div>
@@ -498,7 +507,7 @@ export function AnalyzeView({
                       setInputTab('upload');
                       setTimeout(() => inputRef.current?.click(), 0);
                     }}
-                    className="cc-pressable mt-5 inline-flex min-h-[40px] items-center rounded-lg border border-[#334155] bg-[#0B111B] px-4 py-2 text-sm font-medium text-[#F8FAFC] hover:border-[#4ADE80] cursor-pointer"
+                    className="cc-pressable mt-5 inline-flex min-h-[40px] items-center rounded-xl border border-[#334155] bg-[#090F1A] px-4 py-2 text-sm font-medium text-[#F8FAFC] hover:border-[#4ADE80] cursor-pointer"
                   >
                     Choose Another Screenshot
                   </button>
@@ -508,7 +517,7 @@ export function AnalyzeView({
           )}
 
           {!loading && result && result.readable && (
-            <article className="cc-card-enter rounded-xl border border-[#1E293B] bg-[#111927] p-6 sm:p-8">
+            <article className="cc-card-enter cc-panel rounded-2xl p-6 sm:p-8">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#1E293B] pb-5">
                 <div className="flex flex-wrap items-center gap-3">
                   <OverallReadout overall={result.overall} />
@@ -539,7 +548,7 @@ export function AnalyzeView({
                       {result.patterns.map((pattern, idx) => (
                         <div
                           key={`${pattern.name}-${idx}`}
-                          style={{ '--cc-delay': `${idx * 45}ms` } as CSSProperties}
+                          style={{ '--cc-delay': `${idx * 50}ms` } as CSSProperties}
                           className="cc-card-enter py-3.5"
                         >
                           <div className="flex flex-wrap items-baseline gap-2">
@@ -582,7 +591,7 @@ export function AnalyzeView({
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-[#1E293B] bg-[#0B111B] p-4">
+                <div className="cc-panel-inset rounded-xl p-4">
                   <h3 className="font-display text-base font-semibold text-[#4ADE80]">
                     Beginner summary
                   </h3>

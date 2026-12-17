@@ -454,12 +454,23 @@ async function startServer() {
     yahooSymbol?: string;
   }
 
+  type MarketTimeframeId =
+    | '5m'
+    | '15m'
+    | '1h'
+    | '1d_range'
+    | '5d_range'
+    | '1mo_range'
+    | '3mo_range'
+    | '1y_range';
+
   interface TimeframeConfig {
-    id: '15m' | '1h' | '1d';
+    id: MarketTimeframeId;
     coinbaseGranularity: number;
     krakenInterval: number;
     yahooInterval: string;
     yahooRange: string;
+    maxCandles: number;
   }
 
   interface OhlcCandle {
@@ -477,10 +488,14 @@ async function startServer() {
     name: string;
     assetType: 'Crypto' | 'Stock';
     marketRegion: 'US' | 'India' | 'Crypto';
-    timeframe: '15m' | '1h' | '1d';
+    timeframe: MarketTimeframeId;
     currency: 'USD' | 'INR';
     exchangeLabel: string;
     lastPrice: number;
+    previousClose?: number;
+    sessionOpen?: number;
+    dayHigh?: number;
+    dayLow?: number;
     changePercent: number;
     updatedAt: string;
     source: string;
@@ -544,22 +559,52 @@ async function startServer() {
   }
 
   const TIMEFRAME_ALLOWLIST = new Map<string, TimeframeConfig>([
-    ['15m', { id: '15m', coinbaseGranularity: 900, krakenInterval: 15, yahooInterval: '15m', yahooRange: '5d' }],
-    ['1h', { id: '1h', coinbaseGranularity: 3600, krakenInterval: 60, yahooInterval: '60m', yahooRange: '1mo' }],
-    ['1d', { id: '1d', coinbaseGranularity: 86400, krakenInterval: 1440, yahooInterval: '1d', yahooRange: '3mo' }],
+    // Live intraday intervals
+    ['5m', { id: '5m', coinbaseGranularity: 300, krakenInterval: 5, yahooInterval: '5m', yahooRange: '1d', maxCandles: 60 }],
+    ['15m', { id: '15m', coinbaseGranularity: 900, krakenInterval: 15, yahooInterval: '15m', yahooRange: '5d', maxCandles: 60 }],
+    ['1h', { id: '1h', coinbaseGranularity: 3600, krakenInterval: 60, yahooInterval: '60m', yahooRange: '1mo', maxCandles: 60 }],
+    // History date ranges (1D, 5D, 1M, 3M, 1Y)
+    ['1d_range', { id: '1d_range', coinbaseGranularity: 900, krakenInterval: 15, yahooInterval: '5m', yahooRange: '1d', maxCandles: 96 }],
+    ['5d_range', { id: '5d_range', coinbaseGranularity: 3600, krakenInterval: 60, yahooInterval: '30m', yahooRange: '5d', maxCandles: 120 }],
+    ['1mo_range', { id: '1mo_range', coinbaseGranularity: 86400, krakenInterval: 1440, yahooInterval: '1d', yahooRange: '1mo', maxCandles: 35 }],
+    ['3mo_range', { id: '3mo_range', coinbaseGranularity: 86400, krakenInterval: 1440, yahooInterval: '1d', yahooRange: '3mo', maxCandles: 95 }],
+    ['1y_range', { id: '1y_range', coinbaseGranularity: 86400, krakenInterval: 10080, yahooInterval: '1wk', yahooRange: '1y', maxCandles: 56 }],
   ]);
 
   const marketCache = new Map<string, { expiresAt: number; payload: MarketCandlesPayload }>();
 
-  function formatCandleLabel(unixSec: number, tf: '15m' | '1h' | '1d'): string {
+  function getMarketTimeZone(marketRegion: 'US' | 'India' | 'Crypto'): string {
+    if (marketRegion === 'India') return 'Asia/Kolkata';
+    if (marketRegion === 'US') return 'America/New_York';
+    return 'UTC';
+  }
+
+  function formatCandleLabel(
+    unixSec: number,
+    tf: TimeframeConfig['id'],
+    marketRegion: 'US' | 'India' | 'Crypto'
+  ): string {
     const date = new Date(unixSec * 1000);
-    if (tf === '1d') {
-      return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const timeZone = getMarketTimeZone(marketRegion);
+
+    if (tf === '1mo_range' || tf === '3mo_range' || tf === '1y_range') {
+      return date.toLocaleDateString('en-US', { timeZone, month: 'short', day: 'numeric' });
     }
-    if (tf === '1h') {
-      return date.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', hour12: false });
+    if (tf === '1h' || tf === '5d_range') {
+      return date.toLocaleString('en-US', {
+        timeZone,
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        hour12: false,
+      });
     }
-    return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+    return date.toLocaleTimeString('en-US', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
   }
 
   interface StockFeedResult {
@@ -568,26 +613,49 @@ async function startServer() {
     detectedName?: string;
     detectedCurrency?: 'USD' | 'INR';
     detectedExchange?: string;
+    previousClose?: number;
+    sessionOpen?: number;
+    dayHigh?: number;
+    dayLow?: number;
   }
 
-  async function fetchCryptoCandles(meta: MarketSymbolConfig, tf: TimeframeConfig): Promise<StockFeedResult> {
+  async function fetchCryptoCandles(
+    meta: MarketSymbolConfig,
+    tf: TimeframeConfig,
+    mergeLiveSpot = false
+  ): Promise<StockFeedResult> {
+    if (tf.id === '1y_range') {
+      return fetchStockCandles(meta, tf);
+    }
+
     if (meta.coinbaseId) {
       try {
-        const url = `https://api.exchange.coinbase.com/products/${encodeURIComponent(meta.coinbaseId)}/candles?granularity=${tf.coinbaseGranularity}`;
-        const res = await fetch(url, {
-          headers: { 'User-Agent': 'CandleCoach/1.0', Accept: 'application/json' },
-          signal: AbortSignal.timeout(7500),
-        });
+        const candlesUrl = `https://api.exchange.coinbase.com/products/${encodeURIComponent(meta.coinbaseId)}/candles?granularity=${tf.coinbaseGranularity}`;
+        const tickerUrl = `https://api.exchange.coinbase.com/products/${encodeURIComponent(meta.coinbaseId)}/ticker`;
+
+        const [res, tickerRes] = await Promise.all([
+          fetch(candlesUrl, {
+            headers: { 'User-Agent': 'CandleCoach/1.0', Accept: 'application/json' },
+            signal: AbortSignal.timeout(7500),
+          }),
+          mergeLiveSpot
+            ? fetch(tickerUrl, {
+                headers: { 'User-Agent': 'CandleCoach/1.0', Accept: 'application/json' },
+                signal: AbortSignal.timeout(4500),
+              }).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+
         if (res.ok) {
           const rows = (await res.json()) as unknown;
           if (Array.isArray(rows) && rows.length > 0) {
             const candles: OhlcCandle[] = rows
-              .slice(0, 44)
+              .slice(0, tf.maxCandles)
               .reverse()
               .filter((r): r is number[] => Array.isArray(r) && r.length >= 6)
               .map((r) => ({
                 timestamp: Number(r[0]),
-                label: formatCandleLabel(Number(r[0]), tf.id),
+                label: formatCandleLabel(Number(r[0]), tf.id, meta.marketRegion),
                 low: Number(r[1]),
                 high: Number(r[2]),
                 open: Number(r[3]),
@@ -595,8 +663,33 @@ async function startServer() {
                 volume: Number(r[5]),
               }))
               .filter((c) => Number.isFinite(c.open) && Number.isFinite(c.close) && c.high >= c.low);
+
             if (candles.length >= 5) {
-              return { source: 'Coinbase Exchange', candles };
+              if (tickerRes && tickerRes.ok) {
+                try {
+                  const tickerJson = (await tickerRes.json()) as { price?: string };
+                  const spot = Number(tickerJson.price);
+                  if (Number.isFinite(spot) && spot > 0) {
+                    const last = candles[candles.length - 1];
+                    last.close = spot;
+                    if (spot > last.high) last.high = spot;
+                    if (spot < last.low) last.low = spot;
+                  }
+                } catch {
+                  // Keep candle close if ticker parse fails
+                }
+              }
+
+              const highs = candles.map((c) => c.high);
+              const lows = candles.map((c) => c.low);
+              return {
+                source: 'Coinbase Exchange',
+                candles,
+                previousClose: candles[0]?.open,
+                sessionOpen: candles[0]?.open,
+                dayHigh: Math.max(...highs),
+                dayLow: Math.min(...lows),
+              };
             }
           }
         }
@@ -619,11 +712,11 @@ async function startServer() {
             const rows = pairKey ? json.result[pairKey] : null;
             if (Array.isArray(rows) && rows.length > 0) {
               const candles: OhlcCandle[] = rows
-                .slice(-44)
+                .slice(-tf.maxCandles)
                 .filter((r): r is (string | number)[] => Array.isArray(r) && r.length >= 7)
                 .map((r) => ({
                   timestamp: Number(r[0]),
-                  label: formatCandleLabel(Number(r[0]), tf.id),
+                  label: formatCandleLabel(Number(r[0]), tf.id, meta.marketRegion),
                   open: Number(r[1]),
                   high: Number(r[2]),
                   low: Number(r[3]),
@@ -669,6 +762,11 @@ async function startServer() {
                 exchangeName?: string;
                 fullExchangeName?: string;
                 instrumentType?: string;
+                regularMarketPrice?: number;
+                chartPreviousClose?: number;
+                previousClose?: number;
+                regularMarketDayHigh?: number;
+                regularMarketDayLow?: number;
               };
               timestamp?: number[];
               indicators?: {
@@ -689,6 +787,11 @@ async function startServer() {
         const timestamps = chartResult?.timestamp ?? [];
         const quote = chartResult?.indicators?.quote?.[0];
         if (!quote || timestamps.length === 0) continue;
+
+        const detectedCurrency: 'USD' | 'INR' =
+          chartMeta?.currency === 'INR' || meta.currency === 'INR' ? 'INR' : 'USD';
+        const effectiveRegion: 'US' | 'India' | 'Crypto' =
+          detectedCurrency === 'INR' ? 'India' : meta.marketRegion;
 
         const candles: OhlcCandle[] = [];
         for (let i = 0; i < timestamps.length; i++) {
@@ -711,7 +814,7 @@ async function startServer() {
           ) {
             candles.push({
               timestamp: ts,
-              label: formatCandleLabel(ts, tf.id),
+              label: formatCandleLabel(ts, tf.id, effectiveRegion),
               open: Number(open.toFixed(2)),
               high: Number(high.toFixed(2)),
               low: Number(low.toFixed(2)),
@@ -721,10 +824,17 @@ async function startServer() {
           }
         }
 
-        const recent = candles.slice(-44);
+        const recent = candles.slice(-tf.maxCandles);
         if (recent.length >= 5) {
-          const detectedCurrency: 'USD' | 'INR' =
-            chartMeta?.currency === 'INR' || meta.currency === 'INR' ? 'INR' : 'USD';
+          const livePrice = chartMeta?.regularMarketPrice;
+          if (typeof livePrice === 'number' && Number.isFinite(livePrice) && livePrice > 0) {
+            const last = recent[recent.length - 1];
+            const rounded = Number(livePrice.toFixed(2));
+            last.close = rounded;
+            if (rounded > last.high) last.high = rounded;
+            if (rounded < last.low) last.low = rounded;
+          }
+
           const detectedName =
             meta.name !== meta.symbol
               ? meta.name
@@ -732,12 +842,31 @@ async function startServer() {
           const detectedExchange =
             chartMeta?.fullExchangeName || chartMeta?.exchangeName || meta.exchangeLabel;
 
+          const highs = recent.map((c) => c.high);
+          const lows = recent.map((c) => c.low);
+          const prevClose =
+            typeof chartMeta?.chartPreviousClose === 'number' && Number.isFinite(chartMeta.chartPreviousClose)
+              ? Number(chartMeta.chartPreviousClose.toFixed(2))
+              : typeof chartMeta?.previousClose === 'number' && Number.isFinite(chartMeta.previousClose)
+                ? Number(chartMeta.previousClose.toFixed(2))
+                : recent[0]?.open;
+
           return {
-            source: detectedCurrency === 'INR' ? `${detectedExchange} (Yahoo)` : `${detectedExchange} (Yahoo)`,
+            source: `${detectedExchange} (Yahoo)`,
             candles: recent,
             detectedName,
             detectedCurrency,
             detectedExchange,
+            previousClose: prevClose,
+            sessionOpen: recent[0]?.open,
+            dayHigh:
+              typeof chartMeta?.regularMarketDayHigh === 'number' && Number.isFinite(chartMeta.regularMarketDayHigh)
+                ? Number(chartMeta.regularMarketDayHigh.toFixed(2))
+                : Math.max(...highs),
+            dayLow:
+              typeof chartMeta?.regularMarketDayLow === 'number' && Number.isFinite(chartMeta.regularMarketDayLow)
+                ? Number(chartMeta.regularMarketDayLow.toFixed(2))
+                : Math.min(...lows),
           };
         }
       } catch (err) {
@@ -874,6 +1003,7 @@ async function startServer() {
       const symbolParam = typeof req.query.symbol === 'string' ? req.query.symbol.trim().toUpperCase() : 'AAPL';
       const timeframeParam = typeof req.query.timeframe === 'string' ? req.query.timeframe.toLowerCase() : '1h';
       const forceRefresh = req.query.refresh === '1';
+      const liveMode = req.query.live === '1';
 
       const meta = resolveSymbolConfig(symbolParam);
       const tf = TIMEFRAME_ALLOWLIST.get(timeframeParam);
@@ -883,25 +1013,34 @@ async function startServer() {
         return;
       }
       if (!tf) {
-        res.status(400).json({ error: 'Unsupported timeframe requested. Use 15m, 1h, or 1d.' });
+        res.status(400).json({ error: 'Unsupported timeframe requested.' });
         return;
       }
 
       const cacheKey = `${meta.symbol}:${tf.id}`;
       const cached = marketCache.get(cacheKey);
-      if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+      if (!forceRefresh && !liveMode && cached && cached.expiresAt > Date.now()) {
+        res.json(cached.payload);
+        return;
+      }
+      if (!forceRefresh && liveMode && cached && cached.expiresAt - Date.now() > 11_000) {
+        // Inside 4s fresh live window
         res.json(cached.payload);
         return;
       }
 
       const feed =
         meta.assetType === 'Crypto'
-          ? await fetchCryptoCandles(meta, tf)
+          ? await fetchCryptoCandles(meta, tf, liveMode)
           : await fetchStockCandles(meta, tf);
 
       const firstOpen = feed.candles[0]?.open ?? 0;
       const lastClose = feed.candles[feed.candles.length - 1]?.close ?? 0;
-      const changePercent = firstOpen > 0 ? ((lastClose - firstOpen) / firstOpen) * 100 : 0;
+      const baseline =
+        (tf.id === '5m' || tf.id === '1d_range') && feed.previousClose && feed.previousClose > 0
+          ? feed.previousClose
+          : firstOpen;
+      const changePercent = baseline > 0 ? ((lastClose - baseline) / baseline) * 100 : 0;
 
       const resolvedCurrency = feed.detectedCurrency ?? meta.currency;
       const resolvedRegion = resolvedCurrency === 'INR' ? 'India' : meta.marketRegion;
@@ -915,6 +1054,10 @@ async function startServer() {
         currency: resolvedCurrency,
         exchangeLabel: feed.detectedExchange ?? meta.exchangeLabel,
         lastPrice: lastClose,
+        previousClose: feed.previousClose,
+        sessionOpen: feed.sessionOpen,
+        dayHigh: feed.dayHigh,
+        dayLow: feed.dayLow,
         changePercent: Number(changePercent.toFixed(2)),
         updatedAt: new Date().toISOString(),
         source: feed.source,

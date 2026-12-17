@@ -296,7 +296,7 @@ export default function App() {
   );
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0B111B] text-[#E6ECF5]">
+    <div className="flex min-h-screen flex-col text-[#E6ECF5]">
       <TopBar
         activePage={page}
         onNavigate={navigate}
@@ -372,7 +372,7 @@ export default function App() {
               <div
                 key={toast.id}
                 role="status"
-                className="cc-toast-in rounded-xl border border-[#F59E0B]/60 bg-[#111927] p-4 shadow-xl"
+                className="cc-toast-in cc-panel rounded-2xl border-[#F59E0B]/55 bg-[#101827]/95 p-4 shadow-2xl backdrop-blur-xl"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-2.5">
@@ -400,7 +400,7 @@ export default function App() {
                           handleMarkAllRead();
                           navigate('alerts');
                         }}
-                        className="text-xs font-semibold text-[#4ADE80] hover:text-[#86EFAC] cursor-pointer"
+                        className="cc-pressable text-xs font-semibold text-[#4ADE80] hover:text-[#86EFAC] cursor-pointer"
                       >
                         Open Alerts
                       </button>
@@ -409,7 +409,7 @@ export default function App() {
                         onClick={() =>
                           setToastQueue((prev) => prev.filter((t) => t.id !== toast.id))
                         }
-                        className="text-xs text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                        className="cc-pressable text-xs text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
                       >
                         Dismiss
                       </button>
@@ -422,7 +422,7 @@ export default function App() {
                   onClick={() =>
                     setToastQueue((prev) => prev.filter((t) => t.id !== toast.id))
                   }
-                  className="text-[#64748B] hover:text-[#F8FAFC] cursor-pointer"
+                  className="cc-pressable text-[#64748B] hover:text-[#F8FAFC] cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -433,35 +433,35 @@ export default function App() {
         </aside>
       )}
 
-      <footer className="border-t border-[#1E293B] bg-[#0B111B]">
+      <footer className="border-t border-[#1E293B]/80 bg-[#080D16]/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-[1160px] flex-col items-start justify-between gap-4 px-6 py-6 text-xs text-[#64748B] sm:flex-row sm:items-center">
           <p>Candle Coach · Candlestick learning tool · Not financial advice</p>
           <div className="flex items-center gap-5">
             <button
               type="button"
               onClick={() => navigate('analyze')}
-              className="hover:text-[#CBD5E1] cursor-pointer"
+              className="cc-pressable hover:text-[#CBD5E1] cursor-pointer"
             >
               Analyze
             </button>
             <button
               type="button"
               onClick={() => navigate('alerts')}
-              className="hover:text-[#CBD5E1] cursor-pointer"
+              className="cc-pressable hover:text-[#CBD5E1] cursor-pointer"
             >
               Alerts
             </button>
             <button
               type="button"
               onClick={() => navigate('learn')}
-              className="hover:text-[#CBD5E1] cursor-pointer"
+              className="cc-pressable hover:text-[#CBD5E1] cursor-pointer"
             >
               Learn
             </button>
             <button
               type="button"
               onClick={() => navigate('about')}
-              className="hover:text-[#CBD5E1] cursor-pointer"
+              className="cc-pressable hover:text-[#CBD5E1] cursor-pointer"
             >
               About &amp; Disclaimer
             </button>

@@ -14,10 +14,17 @@ import {
   Activity,
   AlertCircle,
   BellPlus,
+  Calendar,
   Camera,
   Check,
+  Clock,
   Loader2,
+  Pause,
+  Pin,
+  PinOff,
+  Play,
   Plus,
+  Radio,
   RefreshCw,
   Search,
   TrendingDown,
@@ -48,10 +55,18 @@ import {
   formatMarketPrice,
   formatVolumeCompact,
 } from '../utils/liveChartSnapshot';
+import {
+  formatCandleFullDateTime,
+  formatTimeframeBadge,
+  getMarketSessionInfo,
+} from '../utils/marketHours';
 import { safeFetchJson } from '../utils/safeFetchJson';
 import { roundPriceForAsset } from '../utils/priceAlerts';
 
 const DIRECT_TICKER_RE = /^(\^[A-Z0-9._-]{1,12}|[A-Z0-9]{1,15}([.-][A-Z0-9]{1,6})?)$/;
+const LIVE_POLL_INTERVAL_MS = 5_000;
+
+type ChartViewMode = 'live' | 'history';
 
 interface LiveCandlestickWidgetProps {
   variant: 'full' | 'compact';
@@ -67,11 +82,40 @@ interface LiveCandlestickWidgetProps {
   onRemoveCustomMarket?: (symbol: MarketSymbol) => void;
 }
 
-const TIMEFRAMES: { id: MarketTimeframe; label: string }[] = [
-  { id: '15m', label: '15m' },
-  { id: '1h', label: '1H' },
-  { id: '1d', label: '1D' },
+const LIVE_TIMEFRAMES: { id: MarketTimeframe; label: string; hint: string }[] = [
+  { id: '5m', label: '5m', hint: 'Today 5m candles' },
+  { id: '15m', label: '15m', hint: '5D 15m candles' },
+  { id: '1h', label: '1H', hint: '1M 1H candles' },
 ];
+
+const HISTORY_TIMEFRAMES: { id: MarketTimeframe; label: string; hint: string }[] = [
+  { id: '1d_range', label: '1D', hint: '1 Day (5m)' },
+  { id: '5d_range', label: '5D', hint: '5 Days (30m)' },
+  { id: '1mo_range', label: '1M', hint: '1 Month (Daily)' },
+  { id: '3mo_range', label: '3M', hint: '3 Months (Daily)' },
+  { id: '1y_range', label: '1Y', hint: '1 Year (Weekly)' },
+];
+
+function getTimeframeCandleDescription(tf: MarketTimeframe): string {
+  switch (tf) {
+    case '5m':
+      return '5m live candles';
+    case '15m':
+      return '15m live candles';
+    case '1h':
+      return '1H live candles';
+    case '1d_range':
+      return '1D · Intraday';
+    case '5d_range':
+      return '5D · 30m candles';
+    case '1mo_range':
+      return '1M · Daily candles';
+    case '3mo_range':
+      return '3M · Daily candles';
+    case '1y_range':
+      return '1Y · Weekly candles';
+  }
+}
 
 const REGIONS: { id: MarketRegion; label: string }[] = [
   { id: 'US', label: 'US Market' },
@@ -96,7 +140,7 @@ function RechartsVolumeTooltip(props: {
   if (!point) return null;
 
   return (
-    <div className="rounded-lg border border-[#334155] bg-[#0B111B] px-3 py-2 text-xs shadow-lg">
+    <div className="rounded-xl border border-[#334155] bg-[#090F1A]/95 px-3 py-2 text-xs shadow-xl backdrop-blur-md">
       <p className="font-mono text-[#94A3B8]">{point.label}</p>
       <p className="mt-1 font-mono font-semibold text-[#F8FAFC] tabular-nums">
         Close: {formatMarketPrice(point.close, point.currency)}
@@ -126,10 +170,30 @@ export function LiveCandlestickWidget({
     [selection.symbol, customMarkets]
   );
   const [regionFilter, setRegionFilter] = useState<MarketRegion>(symbolMeta.marketRegion);
+  const [viewMode, setViewMode] = useState<ChartViewMode>(() =>
+    selection.timeframe.endsWith('_range') ? 'history' : 'live'
+  );
+  const [autoStream, setAutoStream] = useState<boolean>(true);
+  const [nowClock, setNowClock] = useState<Date>(() => new Date());
 
   useEffect(() => {
     setRegionFilter(symbolMeta.marketRegion);
   }, [symbolMeta.marketRegion]);
+
+  useEffect(() => {
+    setViewMode(selection.timeframe.endsWith('_range') ? 'history' : 'live');
+  }, [selection.timeframe]);
+
+  // 1-second local exchange clock ticker
+  useEffect(() => {
+    const id = window.setInterval(() => setNowClock(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const sessionInfo = useMemo(
+    () => getMarketSessionInfo(symbolMeta.marketRegion, nowClock),
+    [symbolMeta.marketRegion, nowClock]
+  );
 
   const allMarkets = useMemo(
     () => [...TRACKED_MARKETS, ...customMarkets],
@@ -152,6 +216,9 @@ export function LiveCandlestickWidget({
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
+  const [tickDirection, setTickDirection] = useState<'up' | 'down' | null>(null);
+  const prevPriceRef = useRef<number | null>(null);
 
   const [showAlertForm, setShowAlertForm] = useState(false);
   const [highInput, setHighInput] = useState('');
@@ -211,28 +278,44 @@ export function LiveCandlestickWidget({
   }, [searchQuery]);
 
   const fetchCandles = useCallback(
-    async (forceRefresh = false) => {
-      if (forceRefresh) {
+    async (mode: 'initial' | 'manual' | 'silentLive' = 'initial') => {
+      if (mode === 'manual') {
         setRefreshing(true);
-      } else {
+      } else if (mode === 'initial') {
         setLoading(true);
       }
-      setError('');
+      if (mode !== 'silentLive') {
+        setError('');
+      }
 
       try {
         const params = new URLSearchParams({
           symbol: selection.symbol,
           timeframe: selection.timeframe,
         });
-        if (forceRefresh) {
+        if (mode === 'manual') {
           params.set('refresh', '1');
         }
+        if (mode === 'silentLive' || (viewMode === 'live' && sessionInfo.isLiveActive)) {
+          params.set('live', '1');
+        }
+
         const json = await safeFetchJson<MarketCandlesResponse>(
           `/api/market-candles?${params.toString()}`,
-          { fallbackError: 'Could not load live candles.' }
+          { fallbackError: 'Could not load live candles.', retryOnHtml: mode !== 'silentLive' }
         );
+
+        const prevPrice = prevPriceRef.current;
+        if (prevPrice !== null && json.lastPrice !== prevPrice) {
+          setTickDirection(json.lastPrice > prevPrice ? 'up' : 'down');
+        }
+        prevPriceRef.current = json.lastPrice;
+
         setData(json);
-        setHoveredIdx(null);
+        if (mode === 'initial') {
+          setHoveredIdx(null);
+          setPinnedIdx(null);
+        }
 
         if (onAddCustomMarket) {
           const isPreset = TRACKED_MARKETS.some(
@@ -262,18 +345,45 @@ export function LiveCandlestickWidget({
           onPriceObserved(json.symbol, json.lastPrice);
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to reach market data.');
+        if (mode !== 'silentLive') {
+          setError(err instanceof Error ? err.message : 'Unable to reach market data.');
+        }
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [selection.symbol, selection.timeframe, onAddCustomMarket, onPriceObserved]
+    [selection.symbol, selection.timeframe, viewMode, sessionInfo.isLiveActive, onAddCustomMarket, onPriceObserved]
   );
 
+  // Reset tick baseline on symbol change
   useEffect(() => {
-    void fetchCandles(false);
-  }, [fetchCandles]);
+    prevPriceRef.current = null;
+    setTickDirection(null);
+    setPinnedIdx(null);
+  }, [selection.symbol, selection.timeframe]);
+
+  useEffect(() => {
+    void fetchCandles('initial');
+  }, [selection.symbol, selection.timeframe]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Clear tick direction glow after 800ms
+  useEffect(() => {
+    if (!tickDirection) return;
+    const t = window.setTimeout(() => setTickDirection(null), 800);
+    return () => window.clearTimeout(t);
+  }, [tickDirection]);
+
+  // Fast live polling every 5s when in Live Mode + exchange is open + autoStream enabled
+  useEffect(() => {
+    if (viewMode !== 'live' || !autoStream || !sessionInfo.isLiveActive) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void fetchCandles('silentLive');
+    }, LIVE_POLL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [viewMode, autoStream, sessionInfo.isLiveActive, fetchCandles]);
 
   useEffect(() => {
     setAlertError('');
@@ -299,6 +409,7 @@ export function LiveCandlestickWidget({
   }, []);
 
   const activeCurrency: MarketCurrency = data?.currency ?? symbolMeta.currency;
+  const activeRegion: MarketRegion = data?.marketRegion ?? symbolMeta.marketRegion;
 
   const symbolAlerts = useMemo(
     () => alerts.filter((a) => a.symbol === selection.symbol && a.enabled),
@@ -306,11 +417,11 @@ export function LiveCandlestickWidget({
   );
 
   const candles = data?.candles ?? [];
-  const chartHeight = variant === 'full' ? 300 : 230;
+  const chartHeight = variant === 'full' ? 305 : 235;
   const margin = useMemo(
     () => ({
-      top: 14,
-      right: variant === 'full' ? 96 : 84,
+      top: 16,
+      right: variant === 'full' ? 100 : 88,
       bottom: 26,
       left: 12,
     }),
@@ -367,12 +478,27 @@ export function LiveCandlestickWidget({
     };
   }, [candles, chartWidth, chartHeight, margin, variant, symbolAlerts]);
 
+  const focusedIdx = hoveredIdx !== null ? hoveredIdx : pinnedIdx;
   const activeCandle: OhlcCandle | null =
     candles.length === 0
       ? null
-      : hoveredIdx !== null && candles[hoveredIdx]
-        ? candles[hoveredIdx]
+      : focusedIdx !== null && candles[focusedIdx]
+        ? candles[focusedIdx]
         : candles[candles.length - 1];
+
+  const activeCandleChangePct = useMemo(() => {
+    if (!activeCandle || activeCandle.open <= 0) return 0;
+    return ((activeCandle.close - activeCandle.open) / activeCandle.open) * 100;
+  }, [activeCandle]);
+
+  const historySummary = useMemo(() => {
+    if (candles.length === 0) return null;
+    const periodHigh = Math.max(...candles.map((c) => c.high));
+    const periodLow = Math.min(...candles.map((c) => c.low));
+    const greenCount = candles.filter((c) => c.close >= c.open).length;
+    const redCount = candles.length - greenCount;
+    return { periodHigh, periodLow, greenCount, redCount };
+  }, [candles]);
 
   const volumeSeries: VolumePoint[] = useMemo(
     () =>
@@ -388,17 +514,51 @@ export function LiveCandlestickWidget({
 
   const beginnerNote = useMemo(() => detectBeginnerCandleNote(candles), [candles]);
 
-  const handlePointerMove = (clientX: number) => {
-    if (!svgContainerRef.current || !d3Geometry || candles.length === 0) return;
+  const getIndexFromClientX = (clientX: number): number | null => {
+    if (!svgContainerRef.current || !d3Geometry || candles.length === 0) return null;
     const rect = svgContainerRef.current.getBoundingClientRect();
     const localX = clientX - rect.left - margin.left;
     if (localX < 0 || localX > d3Geometry.innerW) {
-      setHoveredIdx(null);
-      return;
+      return null;
     }
     const step = d3Geometry.innerW / candles.length;
-    const idx = Math.max(0, Math.min(candles.length - 1, Math.floor(localX / step)));
-    setHoveredIdx(idx);
+    return Math.max(0, Math.min(candles.length - 1, Math.floor(localX / step)));
+  };
+
+  const handlePointerMove = (clientX: number) => {
+    setHoveredIdx(getIndexFromClientX(clientX));
+  };
+
+  const handleChartClick = (clientX: number) => {
+    const idx = getIndexFromClientX(clientX);
+    if (idx === null) return;
+    setPinnedIdx((prev) => (prev === idx ? null : idx));
+  };
+
+  const handleSwitchMode = (nextMode: ChartViewMode) => {
+    setViewMode(nextMode);
+    setPinnedIdx(null);
+    if (nextMode === 'live') {
+      if (selection.timeframe.endsWith('_range')) {
+        const mapped: MarketTimeframe =
+          selection.timeframe === '5d_range'
+            ? '15m'
+            : selection.timeframe === '1mo_range' ||
+                selection.timeframe === '3mo_range' ||
+                selection.timeframe === '1y_range'
+              ? '1h'
+              : '5m';
+        onSelectionChange({ symbol: selection.symbol, timeframe: mapped });
+      }
+    } else if (!selection.timeframe.endsWith('_range')) {
+      const mapped: MarketTimeframe =
+        selection.timeframe === '15m'
+          ? '5d_range'
+          : selection.timeframe === '1h'
+            ? '1mo_range'
+            : '1d_range';
+      onSelectionChange({ symbol: selection.symbol, timeframe: mapped });
+    }
   };
 
   const handleSwitchRegion = (region: MarketRegion) => {
@@ -509,14 +669,23 @@ export function LiveCandlestickWidget({
       })
     : '';
 
+  const activeTimeframes = viewMode === 'live' ? LIVE_TIMEFRAMES : HISTORY_TIMEFRAMES;
+  const liveLineY =
+    d3Geometry &&
+    data &&
+    data.lastPrice >= d3Geometry.domainMin &&
+    data.lastPrice <= d3Geometry.domainMax
+      ? Math.round(d3Geometry.yScale(data.lastPrice)) + 0.5
+      : null;
+
   return (
-    <div className="rounded-xl border border-[#1E293B] bg-[#111927] p-5 sm:p-6">
-      {/* Row 1: Market Region Switcher + Timeframe + Alert + Refresh */}
-      <div className="flex flex-col gap-3 border-b border-[#1E293B] pb-4 lg:flex-row lg:items-center lg:justify-between">
+    <div className="cc-panel rounded-2xl p-5 sm:p-6">
+      {/* Row 1: Market Region Switcher + Real-Time Market Timing & Session Clock */}
+      <div className="flex flex-col gap-3 border-b border-[#1E293B] pb-4 xl:flex-row xl:items-center xl:justify-between">
         <div
           role="group"
           aria-label="Select market region"
-          className="flex flex-wrap items-center gap-1 rounded-lg border border-[#1E293B] bg-[#0B111B] p-1"
+          className="cc-panel-inset flex flex-wrap items-center gap-1 rounded-xl p-1"
         >
           {REGIONS.map((r) => {
             const active = regionFilter === r.id;
@@ -525,9 +694,9 @@ export function LiveCandlestickWidget({
                 key={r.id}
                 type="button"
                 onClick={() => handleSwitchRegion(r.id)}
-                className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`cc-pressable min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
                   active
-                    ? 'bg-[#22C55E] font-semibold text-[#052E16]'
+                    ? 'cc-btn-primary font-semibold'
                     : 'text-[#94A3B8] hover:text-[#F8FAFC]'
                 }`}
               >
@@ -537,24 +706,106 @@ export function LiveCandlestickWidget({
           })}
         </div>
 
+        {/* Market Hours & Session Status Pill */}
+        <div className="cc-panel-inset flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl px-3.5 py-2 text-xs">
+          <div className="flex items-center gap-2">
+            {sessionInfo.isLiveActive ? (
+              <span className="relative flex h-2.5 w-2.5 items-center justify-center">
+                <span className="cc-live-ring absolute inset-0 rounded-full bg-[#22C55E]" />
+                <span className="relative h-2 w-2 rounded-full bg-[#4ADE80]" />
+              </span>
+            ) : (
+              <Clock
+                className={`h-3.5 w-3.5 ${
+                  sessionInfo.phase === 'PRE_MARKET' || sessionInfo.phase === 'AFTER_HOURS'
+                    ? 'text-[#FBBF24]'
+                    : 'text-[#64748B]'
+                }`}
+                aria-hidden="true"
+              />
+            )}
+            <span
+              className={`font-semibold ${
+                sessionInfo.isLiveActive
+                  ? 'text-[#86EFAC]'
+                  : sessionInfo.phase === 'PRE_MARKET' || sessionInfo.phase === 'AFTER_HOURS'
+                    ? 'text-[#FCD34D]'
+                    : 'text-[#CBD5E1]'
+              }`}
+            >
+              {sessionInfo.statusLabel}
+            </span>
+          </div>
+
+          <span className="hidden h-3 w-px bg-[#1E293B] sm:inline-block" aria-hidden="true" />
+
+          <span className="font-mono text-[11px] text-[#E2E8F0] tabular-nums">
+            {sessionInfo.localClock}
+          </span>
+
+          <span className="hidden h-3 w-px bg-[#1E293B] sm:inline-block" aria-hidden="true" />
+
+          <span className="font-mono text-[11px] text-[#94A3B8] tabular-nums">
+            {sessionInfo.hoursLabel} · {sessionInfo.countdownLabel}
+          </span>
+        </div>
+      </div>
+
+      {/* Row 2: Groww/Upstox Style Mode Toggle (Live vs History) + Timeframes + Actions */}
+      <div className="mt-3.5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-2">
+          {/* Live vs History Mode Switcher */}
+          <div
+            role="group"
+            aria-label="Chart mode: Live or History"
+            className="cc-panel-inset flex items-center gap-1 rounded-xl p-1"
+          >
+            <button
+              type="button"
+              onClick={() => handleSwitchMode('live')}
+              className={`cc-pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                viewMode === 'live'
+                  ? 'bg-[#14532D]/75 text-[#86EFAC] shadow-sm border border-[#22C55E]/40'
+                  : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+              }`}
+            >
+              <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Live</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSwitchMode('history')}
+              className={`cc-pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                viewMode === 'history'
+                  ? 'bg-[#1E293B] text-[#F8FAFC] shadow-sm border border-[#334663]'
+                  : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+              }`}
+            >
+              <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>History</span>
+            </button>
+          </div>
+
+          {/* Timeframe / Range Selector */}
           <div
             role="group"
             aria-label="Select chart timeframe"
-            className="flex items-center gap-1 rounded-lg border border-[#1E293B] bg-[#0B111B] p-1"
+            className="cc-panel-inset flex flex-wrap items-center gap-1 rounded-xl p-1"
           >
-            {TIMEFRAMES.map((tf) => {
+            {activeTimeframes.map((tf) => {
               const active = selection.timeframe === tf.id;
               return (
                 <button
-                  key={tf.id}
+                  key={`${viewMode}-${tf.id}`}
                   type="button"
+                  title={tf.hint}
                   onClick={() =>
                     onSelectionChange({ symbol: selection.symbol, timeframe: tf.id })
                   }
-                  className={`min-h-[34px] rounded-md px-2.5 py-1 font-mono text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`cc-pressable min-h-[34px] rounded-lg px-2.5 py-1 font-mono text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
                     active
-                      ? 'bg-[#1E293B] text-[#F8FAFC]'
+                      ? 'bg-[#1E293B] text-[#F8FAFC] shadow-sm'
                       : 'text-[#94A3B8] hover:text-[#F8FAFC]'
                   }`}
                 >
@@ -564,14 +815,41 @@ export function LiveCandlestickWidget({
             })}
           </div>
 
+          {viewMode === 'live' && sessionInfo.isLiveActive && (
+            <button
+              type="button"
+              onClick={() => setAutoStream((prev) => !prev)}
+              aria-pressed={autoStream}
+              className={`cc-pressable inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                autoStream
+                  ? 'border-[#166534] bg-[#14532D]/45 text-[#86EFAC]'
+                  : 'border-[#1E293B] bg-[#090F1A] text-[#94A3B8] hover:text-[#F8FAFC]'
+              }`}
+            >
+              {autoStream ? (
+                <>
+                  <Pause className="h-3 w-3" aria-hidden="true" />
+                  <span>Auto-Tick 5s</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-3 w-3" aria-hidden="true" />
+                  <span>Paused</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
           {onCreateAlert && (
             <button
               type="button"
               onClick={handleOpenAlertForm}
-              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`cc-pressable inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
                 showAlertForm
                   ? 'border-[#F59E0B] bg-[#78350F]/40 text-[#FCD34D]'
-                  : 'border-[#1E293B] bg-[#0B111B] text-[#CBD5E1] hover:border-[#334155] hover:text-[#F8FAFC]'
+                  : 'border-[#1E293B] bg-[#090F1A] text-[#CBD5E1] hover:border-[#334663] hover:text-[#F8FAFC]'
               }`}
             >
               <BellPlus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -586,9 +864,9 @@ export function LiveCandlestickWidget({
           <button
             type="button"
             disabled={loading || refreshing}
-            onClick={() => void fetchCandles(true)}
+            onClick={() => void fetchCandles('manual')}
             aria-label="Refresh live candlestick data"
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#1E293B] bg-[#0B111B] px-3 py-1.5 text-xs font-medium text-[#CBD5E1] transition-colors hover:border-[#334155] hover:text-[#F8FAFC] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+            className="cc-panel-inset cc-pressable inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-[#CBD5E1] hover:border-[#334663] hover:text-[#F8FAFC] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin text-[#4ADE80]' : ''}`}
@@ -599,7 +877,7 @@ export function LiveCandlestickWidget({
         </div>
       </div>
 
-      {/* Row 2: Symbols within Selected Region + Any Stock Search */}
+      {/* Row 3: Symbols within Selected Region + Any Stock Search */}
       <div className="mt-3 flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
         <div
           role="group"
@@ -615,12 +893,12 @@ export function LiveCandlestickWidget({
                   onClick={() =>
                     onSelectionChange({ symbol: opt.symbol, timeframe: selection.timeframe })
                   }
-                  className={`min-h-[36px] border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ADE80] ${
-                    opt.isCustom && onRemoveCustomMarket ? 'rounded-l-md border-r-0' : 'rounded-md'
+                  className={`cc-pressable min-h-[36px] border px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ADE80] ${
+                    opt.isCustom && onRemoveCustomMarket ? 'rounded-l-lg border-r-0' : 'rounded-lg'
                   } ${
                     active
-                      ? 'border-[#4ADE80] bg-[#14532D]/60 font-semibold text-[#86EFAC]'
-                      : 'border-[#1E293B] bg-[#0B111B] text-[#CBD5E1] hover:border-[#334155] hover:text-[#F8FAFC]'
+                      ? 'border-[#4ADE80]/80 bg-[#14532D]/60 font-semibold text-[#86EFAC] shadow-[0_0_16px_-6px_rgba(34,197,94,0.65)]'
+                      : 'border-[#1A2438] bg-[#090F1A] text-[#CBD5E1] hover:border-[#334663] hover:text-[#F8FAFC]'
                   }`}
                 >
                   {opt.shortLabel}
@@ -630,10 +908,10 @@ export function LiveCandlestickWidget({
                     type="button"
                     aria-label={`Remove custom symbol ${opt.shortLabel}`}
                     onClick={() => onRemoveCustomMarket(opt.symbol)}
-                    className={`inline-flex min-h-[36px] items-center justify-center rounded-r-md border px-1.5 transition-colors cursor-pointer ${
+                    className={`cc-pressable inline-flex min-h-[36px] items-center justify-center rounded-r-lg border px-1.5 cursor-pointer ${
                       active
-                        ? 'border-[#4ADE80] bg-[#14532D]/60 text-[#86EFAC] hover:text-[#F8FAFC]'
-                        : 'border-[#1E293B] bg-[#0B111B] text-[#64748B] hover:border-[#334155] hover:text-[#FCA5A5]'
+                        ? 'border-[#4ADE80]/80 bg-[#14532D]/60 text-[#86EFAC] hover:text-[#F8FAFC]'
+                        : 'border-[#1A2438] bg-[#090F1A] text-[#64748B] hover:border-[#334663] hover:text-[#FCA5A5]'
                     }`}
                   >
                     <X className="h-3 w-3" aria-hidden="true" />
@@ -673,7 +951,7 @@ export function LiveCandlestickWidget({
               }}
               placeholder="Add any stock (TSLA, TATAMOTORS.NS...)"
               aria-label="Search any US, India NSE/BSE, or crypto ticker"
-              className="min-h-[36px] w-full rounded-md border border-[#1E293B] bg-[#0B111B] pl-8 pr-8 text-xs text-[#F8FAFC] placeholder-[#64748B] focus:border-[#4ADE80] focus:outline-none"
+              className="cc-panel-inset min-h-[38px] w-full rounded-xl pl-8 pr-8 text-xs text-[#F8FAFC] placeholder-[#64748B] transition-colors focus:border-[#4ADE80] focus:outline-none"
             />
             {searching ? (
               <Loader2
@@ -701,7 +979,7 @@ export function LiveCandlestickWidget({
             <div
               role="listbox"
               aria-label="Matching stock and crypto tickers"
-              className="cc-dropdown-in absolute right-0 z-30 mt-1.5 max-h-64 w-full overflow-y-auto rounded-lg border border-[#2D3B55] bg-[#0B111B] shadow-xl"
+              className="cc-dropdown-in absolute right-0 z-30 mt-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-[#2D3B55] bg-[#090F1A]/95 shadow-2xl backdrop-blur-xl"
             >
               {searchResults.map((item) => (
                 <button
@@ -749,11 +1027,46 @@ export function LiveCandlestickWidget({
         </div>
       </div>
 
+      {/* Market Closed Banner when user views Live Mode outside exchange hours */}
+      {viewMode === 'live' && !sessionInfo.isLiveActive && (
+        <div className="cc-card-enter cc-panel-inset mt-4 flex flex-col justify-between gap-3 rounded-xl border-[#334663] px-4 py-3 sm:flex-row sm:items-center">
+          <div className="space-y-0.5 text-xs">
+            <p className="font-semibold text-[#E2E8F0]">
+              {sessionInfo.statusLabel} · Showing last closing session
+            </p>
+            <p className="text-[#94A3B8]">
+              Regular hours are <span className="font-mono text-[#CBD5E1]">{sessionInfo.hoursLabel}</span> ({sessionInfo.countdownLabel}). Live candles update automatically once the bell opens.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleSwitchMode('history')}
+              className="cc-panel cc-pressable rounded-lg px-3 py-1.5 text-xs font-medium text-[#CBD5E1] hover:border-[#4ADE80] hover:text-[#F8FAFC] cursor-pointer"
+            >
+              View History Dates
+            </button>
+            {activeRegion !== 'Crypto' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRegionFilter('Crypto');
+                  onSelectionChange({ symbol: 'BTC-USD', timeframe: '5m' });
+                }}
+                className="cc-pressable rounded-lg border border-[#166534] bg-[#14532D]/45 px-3 py-1.5 text-xs font-medium text-[#86EFAC] hover:bg-[#14532D]/70 cursor-pointer"
+              >
+                Watch 24/7 Crypto Live
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Inline Price Alert Trigger Form */}
       {showAlertForm && onCreateAlert && (
         <form
           onSubmit={handleSaveInlineAlert}
-          className="cc-card-enter mt-4 rounded-lg border border-[#2D3B55] bg-[#0B111B] p-4"
+          className="cc-card-enter cc-panel-inset mt-4 rounded-xl border-[#2D3B55] p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E293B] pb-2.5">
             <p className="text-xs font-semibold text-[#F8FAFC]">
@@ -763,7 +1076,7 @@ export function LiveCandlestickWidget({
               type="button"
               onClick={() => setShowAlertForm(false)}
               aria-label="Close alert form"
-              className="inline-flex h-7 w-7 items-center justify-center rounded text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+              className="cc-pressable inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#94A3B8] hover:bg-[#162235] hover:text-[#F8FAFC] cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -781,7 +1094,7 @@ export function LiveCandlestickWidget({
                 value={highInput}
                 onChange={(e) => setHighInput(e.target.value)}
                 placeholder={activeCurrency === 'INR' ? 'e.g. 2950' : 'e.g. 240'}
-                className="mt-1 min-h-[38px] w-full rounded-md border border-[#1E293B] bg-[#111927] px-3 font-mono text-xs text-[#F8FAFC] tabular-nums focus:border-[#4ADE80] focus:outline-none"
+                className="mt-1 min-h-[38px] w-full rounded-lg border border-[#1E293B] bg-[#101827] px-3 font-mono text-xs text-[#F8FAFC] tabular-nums focus:border-[#4ADE80] focus:outline-none"
               />
             </div>
 
@@ -796,7 +1109,7 @@ export function LiveCandlestickWidget({
                 value={lowInput}
                 onChange={(e) => setLowInput(e.target.value)}
                 placeholder={activeCurrency === 'INR' ? 'e.g. 2700' : 'e.g. 210'}
-                className="mt-1 min-h-[38px] w-full rounded-md border border-[#1E293B] bg-[#111927] px-3 font-mono text-xs text-[#F8FAFC] tabular-nums focus:border-[#4ADE80] focus:outline-none"
+                className="mt-1 min-h-[38px] w-full rounded-lg border border-[#1E293B] bg-[#101827] px-3 font-mono text-xs text-[#F8FAFC] tabular-nums focus:border-[#4ADE80] focus:outline-none"
               />
             </div>
 
@@ -810,7 +1123,7 @@ export function LiveCandlestickWidget({
                 value={noteInput}
                 onChange={(e) => setNoteInput(e.target.value)}
                 placeholder="Resistance check"
-                className="mt-1 min-h-[38px] w-full rounded-md border border-[#1E293B] bg-[#111927] px-3 text-xs text-[#F8FAFC] placeholder-[#64748B] focus:border-[#4ADE80] focus:outline-none"
+                className="mt-1 min-h-[38px] w-full rounded-lg border border-[#1E293B] bg-[#101827] px-3 text-xs text-[#F8FAFC] placeholder-[#64748B] focus:border-[#4ADE80] focus:outline-none"
               />
             </div>
           </div>
@@ -827,7 +1140,7 @@ export function LiveCandlestickWidget({
             </p>
             <button
               type="submit"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md bg-[#22C55E] px-4 py-1.5 text-xs font-semibold text-[#052E16] hover:bg-[#4ADE80] whitespace-nowrap cursor-pointer"
+              className="cc-btn-primary inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer"
             >
               {alertSavedNotice ? (
                 <>
@@ -843,7 +1156,7 @@ export function LiveCandlestickWidget({
       )}
 
       {/* Header Readout: Symbol, Price, Change, Active OHLC */}
-      <div className="mt-4 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+      <div className="mt-4 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
         <div>
           <div className="flex flex-wrap items-baseline gap-2.5">
             <h3 className="font-display text-lg font-bold text-[#F8FAFC] sm:text-xl">
@@ -851,13 +1164,21 @@ export function LiveCandlestickWidget({
             </h3>
             <span className="text-xs text-[#94A3B8]">
               {data
-                ? `${data.name} · ${symbolMeta.exchangeLabel} · ${activeCurrency}`
+                ? `${data.name} · ${data.exchangeLabel || symbolMeta.exchangeLabel} · ${activeCurrency}`
                 : `${symbolMeta.name} · ${symbolMeta.exchangeLabel}`}
             </span>
           </div>
 
           <div className="mt-1.5 flex flex-wrap items-center gap-3">
-            <span className="font-mono text-2xl font-semibold text-[#F8FAFC] tabular-nums">
+            <span
+              className={`font-mono text-2xl font-semibold text-[#F8FAFC] tabular-nums ${
+                tickDirection === 'up'
+                  ? 'cc-tick-up'
+                  : tickDirection === 'down'
+                    ? 'cc-tick-down'
+                    : ''
+              }`}
+            >
               {data ? formatMarketPrice(data.lastPrice, activeCurrency) : '—'}
             </span>
 
@@ -876,29 +1197,68 @@ export function LiveCandlestickWidget({
                 )}
                 <span>
                   {isPositiveChange ? '+' : ''}
-                  {data.changePercent.toFixed(2)}% ({selection.timeframe.toUpperCase()})
+                  {data.changePercent.toFixed(2)}% ({formatTimeframeBadge(data.timeframe)})
                 </span>
               </span>
             )}
+            <span className="font-mono text-[11px] text-[#64748B]">
+              {getTimeframeCandleDescription(selection.timeframe)}
+            </span>
           </div>
         </div>
 
-        {/* Live OHLC Bar */}
+        {/* Live / Pinned Candle OHLC Bar in Exchange Timezone */}
         {activeCandle && (
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-lg border border-[#1E293B] bg-[#0B111B] px-3.5 py-2 font-mono text-xs tabular-nums sm:flex sm:flex-wrap sm:items-center sm:gap-4">
-            <span className="text-[#94A3B8]">{activeCandle.label}</span>
-            <span className="text-[#CBD5E1]">
-              O <strong className="font-medium text-[#F8FAFC]">{formatMarketPrice(activeCandle.open, activeCurrency)}</strong>
-            </span>
-            <span className="text-[#CBD5E1]">
-              H <strong className="font-medium text-[#86EFAC]">{formatMarketPrice(activeCandle.high, activeCurrency)}</strong>
-            </span>
-            <span className="text-[#CBD5E1]">
-              L <strong className="font-medium text-[#FCA5A5]">{formatMarketPrice(activeCandle.low, activeCurrency)}</strong>
-            </span>
-            <span className="text-[#CBD5E1]">
-              C <strong className="font-medium text-[#F8FAFC]">{formatMarketPrice(activeCandle.close, activeCurrency)}</strong>
-            </span>
+          <div className="cc-panel-inset flex flex-col gap-1.5 rounded-xl px-3.5 py-2.5 font-mono text-xs tabular-nums">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="inline-flex items-center gap-1.5 text-[#CBD5E1]">
+                {pinnedIdx !== null && hoveredIdx === null && (
+                  <Pin className="h-3 w-3 text-[#38BDF8]" aria-hidden="true" />
+                )}
+                <span>
+                  {formatCandleFullDateTime(activeCandle.timestamp, activeRegion, selection.timeframe)}
+                </span>
+              </span>
+
+              <div className="flex items-center gap-2.5">
+                <span
+                  className={
+                    activeCandleChangePct >= 0 ? 'text-[#86EFAC]' : 'text-[#FCA5A5]'
+                  }
+                >
+                  {activeCandleChangePct >= 0 ? '+' : ''}
+                  {activeCandleChangePct.toFixed(2)}%
+                </span>
+                {pinnedIdx !== null && (
+                  <button
+                    type="button"
+                    onClick={() => setPinnedIdx(null)}
+                    className="inline-flex items-center gap-1 rounded border border-[#2D3B55] bg-[#101827] px-1.5 py-0.5 text-[10px] text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                  >
+                    <PinOff className="h-2.5 w-2.5" aria-hidden="true" />
+                    <span>Unpin</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 sm:flex sm:flex-wrap sm:items-center sm:gap-4">
+              <span className="text-[#CBD5E1]">
+                O <strong className="font-medium text-[#F8FAFC]">{formatMarketPrice(activeCandle.open, activeCurrency)}</strong>
+              </span>
+              <span className="text-[#CBD5E1]">
+                H <strong className="font-medium text-[#86EFAC]">{formatMarketPrice(activeCandle.high, activeCurrency)}</strong>
+              </span>
+              <span className="text-[#CBD5E1]">
+                L <strong className="font-medium text-[#FCA5A5]">{formatMarketPrice(activeCandle.low, activeCurrency)}</strong>
+              </span>
+              <span className="text-[#CBD5E1]">
+                C <strong className="font-medium text-[#F8FAFC]">{formatMarketPrice(activeCandle.close, activeCurrency)}</strong>
+              </span>
+              <span className="text-[#94A3B8]">
+                Vol <strong className="font-medium text-[#CBD5E1]">{formatVolumeCompact(activeCandle.volume)}</strong>
+              </span>
+            </div>
           </div>
         )}
       </div>
@@ -906,16 +1266,16 @@ export function LiveCandlestickWidget({
       {/* Main Chart Viewport */}
       <div className="mt-4">
         {loading && (
-          <div className="space-y-3 rounded-lg border border-[#1E293B] bg-[#0B111B] p-4">
-            <div style={{ height: chartHeight }} className="cc-skeleton w-full rounded" />
-            <div className="cc-skeleton h-24 w-full rounded" />
+          <div className="cc-panel-inset space-y-3 rounded-xl p-4">
+            <div style={{ height: chartHeight }} className="cc-skeleton w-full rounded-lg" />
+            <div className="cc-skeleton h-24 w-full rounded-lg" />
           </div>
         )}
 
         {!loading && error && (
           <div
             role="alert"
-            className="flex flex-col items-start justify-between gap-4 rounded-lg border border-[#7F1D1D] bg-[#450A0A]/40 p-5 sm:flex-row sm:items-center"
+            className="flex flex-col items-start justify-between gap-4 rounded-xl border border-[#7F1D1D] bg-[#450A0A]/40 p-5 sm:flex-row sm:items-center"
           >
             <div className="flex items-start gap-2.5 text-sm text-[#FCA5A5]">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -923,8 +1283,8 @@ export function LiveCandlestickWidget({
             </div>
             <button
               type="button"
-              onClick={() => void fetchCandles(true)}
-              className="min-h-[40px] rounded-lg border border-[#991B1B] bg-[#0B111B] px-4 py-2 text-xs font-semibold text-[#FCA5A5] hover:border-[#FCA5A5] whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => void fetchCandles('manual')}
+              className="cc-pressable min-h-[40px] rounded-xl border border-[#991B1B] bg-[#090F1A] px-4 py-2 text-xs font-semibold text-[#FCA5A5] hover:border-[#FCA5A5] whitespace-nowrap shrink-0 cursor-pointer"
             >
               Retry Feed
             </button>
@@ -932,12 +1292,13 @@ export function LiveCandlestickWidget({
         )}
 
         {!loading && !error && d3Geometry && (
-          <div className="space-y-3 rounded-lg border border-[#1E293B] bg-[#0B111B] p-3 sm:p-4">
+          <div className="cc-panel-inset space-y-3 rounded-xl p-3 sm:p-4">
             <div
               ref={svgContainerRef}
-              className="relative w-full select-none"
+              className="relative w-full select-none cursor-crosshair"
               onMouseMove={(e) => handlePointerMove(e.clientX)}
               onMouseLeave={() => setHoveredIdx(null)}
+              onClick={(e) => handleChartClick(e.clientX)}
               onTouchMove={(e) => {
                 if (e.touches[0]) handlePointerMove(e.touches[0].clientX);
               }}
@@ -948,7 +1309,7 @@ export function LiveCandlestickWidget({
                 viewBox={`0 0 ${chartWidth} ${chartHeight}`}
                 className="block w-full overflow-visible"
                 role="img"
-                aria-label={`${selection.symbol} live candlestick chart built with D3`}
+                aria-label={`${selection.symbol} candlestick chart built with D3`}
               >
                 <g transform={`translate(${margin.left}, ${margin.top})`}>
                   {d3Geometry.yTicks.map((tick) => {
@@ -976,6 +1337,42 @@ export function LiveCandlestickWidget({
                       </g>
                     );
                   })}
+
+                  {/* Live Current Price Reference Line + Y-Axis Badge (Live Mode) */}
+                  {viewMode === 'live' && liveLineY !== null && data && (
+                    <g>
+                      <line
+                        x1={0}
+                        y1={liveLineY}
+                        x2={d3Geometry.innerW}
+                        y2={liveLineY}
+                        stroke={isPositiveChange ? '#22C55E' : '#EF4444'}
+                        strokeWidth="1"
+                        strokeDasharray="4 3"
+                        strokeOpacity="0.8"
+                      />
+                      <rect
+                        x={d3Geometry.innerW + 4}
+                        y={liveLineY - 9}
+                        width={margin.right - 8}
+                        height={18}
+                        rx={4}
+                        fill={isPositiveChange ? '#14532D' : '#7F1D1D'}
+                        stroke={isPositiveChange ? '#22C55E' : '#EF4444'}
+                        strokeWidth="0.9"
+                      />
+                      <text
+                        x={d3Geometry.innerW + 9}
+                        y={liveLineY + 3.5}
+                        fill={isPositiveChange ? '#86EFAC' : '#FCA5A5'}
+                        fontSize="10"
+                        fontWeight="600"
+                        fontFamily="IBM Plex Mono, monospace"
+                      >
+                        {formatMarketPrice(data.lastPrice, activeCurrency)}
+                      </text>
+                    </g>
+                  )}
 
                   {symbolAlerts.map((alert) => {
                     const items: { price: number; label: string; color: string }[] = [];
@@ -1020,7 +1417,7 @@ export function LiveCandlestickWidget({
                             width={line.label.length * 6.4 + 12}
                             height={14}
                             rx={3}
-                            fill="#0B111B"
+                            fill="#090F1A"
                             fillOpacity="0.92"
                             stroke={line.color}
                             strokeWidth="0.75"
@@ -1039,13 +1436,13 @@ export function LiveCandlestickWidget({
                     });
                   })}
 
-                  {hoveredIdx !== null && (
+                  {focusedIdx !== null && (
                     <line
-                      x1={(d3Geometry.xScale(hoveredIdx) ?? 0) + d3Geometry.bandwidth / 2}
+                      x1={(d3Geometry.xScale(focusedIdx) ?? 0) + d3Geometry.bandwidth / 2}
                       y1={0}
-                      x2={(d3Geometry.xScale(hoveredIdx) ?? 0) + d3Geometry.bandwidth / 2}
+                      x2={(d3Geometry.xScale(focusedIdx) ?? 0) + d3Geometry.bandwidth / 2}
                       y2={d3Geometry.innerH}
-                      stroke="#475569"
+                      stroke={pinnedIdx !== null && hoveredIdx === null ? '#38BDF8' : '#475569'}
                       strokeWidth="1"
                       strokeDasharray="3 3"
                     />
@@ -1056,7 +1453,11 @@ export function LiveCandlestickWidget({
                     const cx = x + d3Geometry.bandwidth / 2;
                     const isGreen = c.close >= c.open;
                     const color = isGreen ? '#22C55E' : '#EF4444';
-                    const isHovered = hoveredIdx === idx;
+                    const isFocused = focusedIdx === idx;
+                    const isLastForming =
+                      viewMode === 'live' &&
+                      sessionInfo.isLiveActive &&
+                      idx === candles.length - 1;
 
                     const yHigh = d3Geometry.yScale(c.high);
                     const yLow = d3Geometry.yScale(c.low);
@@ -1070,9 +1471,9 @@ export function LiveCandlestickWidget({
                       <g
                         key={`${selection.symbol}-${selection.timeframe}-${c.timestamp}`}
                         className="cc-candle-anim"
-                        style={{ '--cc-delay': `${Math.min(idx, 36) * 10}ms` } as CSSProperties}
+                        style={{ '--cc-delay': `${Math.min(idx, 36) * 8}ms` } as CSSProperties}
                       >
-                        {isHovered && (
+                        {isFocused && (
                           <rect
                             x={x - 2}
                             y={0}
@@ -1083,13 +1484,26 @@ export function LiveCandlestickWidget({
                             rx="2"
                           />
                         )}
+                        {isLastForming && (
+                          <rect
+                            x={x - 3}
+                            y={bodyTop - 3}
+                            width={Math.max(4, d3Geometry.bandwidth) + 6}
+                            height={bodyH + 6}
+                            fill="none"
+                            stroke={color}
+                            strokeOpacity="0.45"
+                            strokeWidth="1"
+                            rx="2.5"
+                          />
+                        )}
                         <line
                           x1={cx}
                           y1={yHigh}
                           x2={cx}
                           y2={yLow}
                           stroke={color}
-                          strokeWidth={isHovered ? 2.3 : 1.5}
+                          strokeWidth={isFocused ? 2.3 : 1.5}
                         />
                         <rect
                           x={x}
@@ -1126,6 +1540,83 @@ export function LiveCandlestickWidget({
               </svg>
             </div>
 
+            {/* Session Stats / Historical Period Strip */}
+            {data && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#1E293B]/80 pt-2.5 font-mono text-[11px] tabular-nums text-[#94A3B8]">
+                {viewMode === 'live' ? (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    {data.sessionOpen !== undefined && (
+                      <span>
+                        Open{' '}
+                        <strong className="font-medium text-[#E2E8F0]">
+                          {formatMarketPrice(data.sessionOpen, activeCurrency)}
+                        </strong>
+                      </span>
+                    )}
+                    {data.dayHigh !== undefined && (
+                      <span>
+                        Session High{' '}
+                        <strong className="font-medium text-[#86EFAC]">
+                          {formatMarketPrice(data.dayHigh, activeCurrency)}
+                        </strong>
+                      </span>
+                    )}
+                    {data.dayLow !== undefined && (
+                      <span>
+                        Session Low{' '}
+                        <strong className="font-medium text-[#FCA5A5]">
+                          {formatMarketPrice(data.dayLow, activeCurrency)}
+                        </strong>
+                      </span>
+                    )}
+                    {data.previousClose !== undefined && (
+                      <span>
+                        Prev Close{' '}
+                        <strong className="font-medium text-[#CBD5E1]">
+                          {formatMarketPrice(data.previousClose, activeCurrency)}
+                        </strong>
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  historySummary && (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <span>
+                        Period High{' '}
+                        <strong className="font-medium text-[#86EFAC]">
+                          {formatMarketPrice(historySummary.periodHigh, activeCurrency)}
+                        </strong>
+                      </span>
+                      <span>
+                        Period Low{' '}
+                        <strong className="font-medium text-[#FCA5A5]">
+                          {formatMarketPrice(historySummary.periodLow, activeCurrency)}
+                        </strong>
+                      </span>
+                      <span>
+                        Candles{' '}
+                        <strong className="font-medium text-[#86EFAC]">
+                          {historySummary.greenCount}↑
+                        </strong>{' '}
+                        /{' '}
+                        <strong className="font-medium text-[#FCA5A5]">
+                          {historySummary.redCount}↓
+                        </strong>
+                      </span>
+                    </div>
+                  )
+                )}
+
+                <span className="text-[#64748B]">
+                  {viewMode === 'history'
+                    ? 'Click or tap any candle to pin date'
+                    : sessionInfo.isLiveActive && autoStream
+                      ? 'Streaming live every 5s'
+                      : 'Click any candle to pin'}
+                </span>
+              </div>
+            )}
+
             <div className="border-t border-[#1E293B] pt-3">
               <div className="mb-1 flex items-center justify-between text-xs text-[#64748B]">
                 <span>Volume &amp; Close Trend (Recharts)</span>
@@ -1135,7 +1626,7 @@ export function LiveCandlestickWidget({
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart
                     data={volumeSeries}
-                    margin={{ top: 4, right: variant === 'full' ? 96 : 84, bottom: 0, left: 12 }}
+                    margin={{ top: 4, right: variant === 'full' ? 100 : 88, bottom: 0, left: 12 }}
                   >
                     <XAxis dataKey="label" hide />
                     <YAxis yAxisId="vol" hide domain={[0, 'dataMax']} />
@@ -1187,7 +1678,7 @@ export function LiveCandlestickWidget({
             <p className="flex items-center gap-1.5 font-mono text-[11px] text-[#64748B] tabular-nums">
               <Activity className="h-3 w-3 text-[#4ADE80]" aria-hidden="true" />
               <span>
-                {data.source} · Updated {formattedUpdated} · Educational view only
+                {data.source} · {sessionInfo.tzAbbrev} · Updated {formattedUpdated} · Educational view only
               </span>
             </p>
           )}
@@ -1198,7 +1689,7 @@ export function LiveCandlestickWidget({
             type="button"
             disabled={loading || analyzing}
             onClick={() => onAnalyzeSnapshot(data)}
-            className="cc-pressable inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-[#22C55E] px-4 py-2 text-xs font-semibold text-[#052E16] hover:bg-[#4ADE80] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ADE80]"
+            className="cc-btn-primary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ADE80]"
           >
             <Camera className="h-4 w-4" aria-hidden="true" />
             <span>

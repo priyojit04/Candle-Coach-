@@ -1,4 +1,5 @@
 import type { MarketCandlesResponse, MarketCurrency, OhlcCandle } from '../types';
+import { formatTimeframeBadge } from './marketHours';
 
 export function formatMarketPrice(price: number, currency: MarketCurrency = 'USD'): string {
   const locale = currency === 'INR' ? 'en-IN' : 'en-US';
@@ -170,7 +171,7 @@ export async function renderLiveCandlesToFile(payload: MarketCandlesResponse): P
   ctx.fillStyle = '#CBD5E1';
   ctx.font = '600 13px sans-serif';
   ctx.fillText(
-    `${payload.symbol} (${payload.name}) · ${payload.marketRegion} · ${payload.timeframe.toUpperCase()}`,
+    `${payload.symbol} (${payload.name}) · ${payload.marketRegion} · ${formatTimeframeBadge(payload.timeframe)}`,
     padLeft,
     32
   );
@@ -220,7 +221,7 @@ export async function renderLiveCandlesToFile(payload: MarketCandlesResponse): P
   });
 
   const cleanSymbol = payload.symbol.toLowerCase().replace(/[^a-z0-9-]/g, '');
-  return new File([blob], `live-${cleanSymbol}-${payload.timeframe}.png`, {
+  return new File([blob], `live-${cleanSymbol}-${formatTimeframeBadge(payload.timeframe).toLowerCase()}.png`, {
     type: 'image/png',
   });
 }

@@ -47,7 +47,15 @@ export type MarketRegion = 'US' | 'India' | 'Crypto';
 export type MarketCurrency = 'USD' | 'INR';
 
 export type MarketSymbol = string;
-export type MarketTimeframe = '15m' | '1h' | '1d';
+export type MarketTimeframe =
+  | '5m'
+  | '15m'
+  | '1h'
+  | '1d_range'
+  | '5d_range'
+  | '1mo_range'
+  | '3mo_range'
+  | '1y_range';
 
 export interface MarketSymbolMeta {
   symbol: MarketSymbol;
@@ -79,6 +87,10 @@ export interface MarketCandlesResponse {
   currency: MarketCurrency;
   exchangeLabel?: string;
   lastPrice: number;
+  previousClose?: number;
+  sessionOpen?: number;
+  dayHigh?: number;
+  dayLow?: number;
   changePercent: number;
   updatedAt: string;
   source: string;

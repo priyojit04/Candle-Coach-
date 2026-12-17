@@ -32,7 +32,7 @@ export function AboutView({ onNavigate }: AboutViewProps) {
       <section className="grid grid-cols-1 gap-6 sm:grid-cols-2">
         <div
           style={{ '--cc-delay': '45ms' } as CSSProperties}
-          className="cc-card-enter cc-surface-hover rounded-xl border border-[#1E293B] bg-[#111927] p-6"
+          className="cc-card-enter cc-panel cc-surface-hover rounded-2xl p-6"
         >
           <h2 className="font-display text-base font-semibold text-[#F8FAFC]">
             What Candle Coach does
@@ -47,15 +47,15 @@ export function AboutView({ onNavigate }: AboutViewProps) {
 
         <div
           style={{ '--cc-delay': '95ms' } as CSSProperties}
-          className="cc-card-enter cc-surface-hover rounded-xl border border-[#1E293B] bg-[#111927] p-6"
+          className="cc-card-enter cc-panel cc-surface-hover rounded-2xl p-6"
         >
           <h2 className="font-display text-base font-semibold text-[#F8FAFC]">
             What it does not do
           </h2>
           <ul className="mt-3 space-y-2.5 text-sm leading-relaxed text-[#CBD5E1]">
-            <li>Does not fetch live stock or crypto prices.</li>
             <li>Does not predict or guarantee where any market will move next.</li>
             <li>Does not invent price levels that are missing from your screenshot.</li>
+            <li>Does not place trades or connect to brokerage accounts.</li>
             <li>Does not replace independent research or licensed financial advice.</li>
           </ul>
         </div>
@@ -64,7 +64,7 @@ export function AboutView({ onNavigate }: AboutViewProps) {
       <section
         aria-labelledby="disclaimer-heading"
         style={{ '--cc-delay': '140ms' } as CSSProperties}
-        className="cc-card-enter cc-surface-hover rounded-xl border border-[#1E293B] bg-[#111927] p-6"
+        className="cc-card-enter cc-panel cc-surface-hover rounded-2xl p-6"
       >
         <div className="flex items-start gap-3">
           <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[#FBBF24]" aria-hidden="true" />
@@ -83,7 +83,7 @@ export function AboutView({ onNavigate }: AboutViewProps) {
         <button
           type="button"
           onClick={() => onNavigate('analyze')}
-          className="cc-pressable group inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#22C55E] px-5 py-2.5 text-sm font-semibold text-[#052E16] hover:bg-[#4ADE80] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ADE80]"
+          className="cc-btn-primary group inline-flex min-h-[46px] items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ADE80]"
         >
           <span>Analyze a Chart</span>
           <ArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5" aria-hidden="true" />
@@ -92,7 +92,7 @@ export function AboutView({ onNavigate }: AboutViewProps) {
         <button
           type="button"
           onClick={() => onNavigate('learn')}
-          className="cc-pressable inline-flex min-h-[44px] items-center rounded-lg border border-[#1E293B] bg-[#111927] px-5 py-2.5 text-sm font-medium text-[#E2E8F0] hover:border-[#334155] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ADE80]"
+          className="cc-pressable cc-panel inline-flex min-h-[46px] items-center rounded-xl px-5 py-2.5 text-sm font-medium text-[#E2E8F0] hover:border-[#334663] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ADE80]"
         >
           Read Candlestick Basics
         </button>

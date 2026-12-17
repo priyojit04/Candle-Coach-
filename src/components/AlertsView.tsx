@@ -286,7 +286,7 @@ export function AlertsView({
             type="button"
             disabled={checkingQuotes}
             onClick={onCheckNow}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#1E293B] bg-[#111927] px-3.5 py-2 text-xs font-medium text-[#CBD5E1] transition-colors hover:border-[#334155] hover:text-[#F8FAFC] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+            className="cc-panel cc-pressable inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium text-[#CBD5E1] hover:border-[#334663] hover:text-[#F8FAFC] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${checkingQuotes ? 'animate-spin text-[#4ADE80]' : ''}`}
@@ -299,7 +299,7 @@ export function AlertsView({
             type="button"
             onClick={onToggleSound}
             aria-pressed={soundEnabled}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#1E293B] bg-[#111927] px-3.5 py-2 text-xs font-medium text-[#CBD5E1] transition-colors hover:border-[#334155] hover:text-[#F8FAFC] whitespace-nowrap shrink-0 cursor-pointer"
+            className="cc-panel cc-pressable inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium text-[#CBD5E1] hover:border-[#334663] hover:text-[#F8FAFC] whitespace-nowrap shrink-0 cursor-pointer"
           >
             {soundEnabled ? (
               <>
@@ -319,12 +319,12 @@ export function AlertsView({
               type="button"
               disabled={browserPerm === 'denied' || browserPerm === 'granted'}
               onClick={handleRequestBrowserPermission}
-              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-medium whitespace-nowrap shrink-0 ${
+              className={`cc-pressable inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium whitespace-nowrap shrink-0 ${
                 browserPerm === 'granted'
                   ? 'border-[#166534] bg-[#14532D]/40 text-[#86EFAC]'
                   : browserPerm === 'denied'
                     ? 'border-[#7F1D1D] bg-[#450A0A]/40 text-[#FCA5A5]'
-                    : 'border-[#1E293B] bg-[#111927] text-[#CBD5E1] hover:border-[#4ADE80] hover:text-[#F8FAFC] cursor-pointer'
+                    : 'cc-panel text-[#CBD5E1] hover:border-[#4ADE80] hover:text-[#F8FAFC] cursor-pointer'
               }`}
             >
               {browserPerm === 'granted' ? (
@@ -383,7 +383,7 @@ export function AlertsView({
                   }}
                   placeholder="Add stock (e.g. TSLA, SBIN.NS)"
                   aria-label="Search any US, India NSE/BSE, or crypto symbol for alerts"
-                  className="min-h-[36px] w-full rounded-lg border border-[#1E293B] bg-[#111927] pl-8 pr-8 text-xs text-[#F8FAFC] placeholder-[#64748B] focus:border-[#4ADE80] focus:outline-none"
+                  className="cc-panel-inset min-h-[38px] w-full rounded-xl pl-8 pr-8 text-xs text-[#F8FAFC] placeholder-[#64748B] transition-colors focus:border-[#4ADE80] focus:outline-none"
                 />
                 {searching ? (
                   <Loader2
@@ -411,7 +411,7 @@ export function AlertsView({
                 <div
                   role="listbox"
                   aria-label="Matching stocks and crypto"
-                  className="cc-dropdown-in absolute right-0 z-30 mt-1.5 max-h-64 w-full overflow-y-auto rounded-lg border border-[#2D3B55] bg-[#0B111B] shadow-xl"
+                  className="cc-dropdown-in absolute right-0 z-30 mt-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-[#2D3B55] bg-[#090F1A]/95 shadow-2xl backdrop-blur-xl"
                 >
                   {searchResults.map((item) => (
                     <button
@@ -419,7 +419,7 @@ export function AlertsView({
                       type="button"
                       role="option"
                       onClick={() => handleSelectSearchResult(item)}
-                      className="flex w-full items-center justify-between gap-2 border-b border-[#1E293B] px-3 py-2 text-left last:border-b-0 hover:bg-[#162235] cursor-pointer"
+                      className="flex w-full items-center justify-between gap-2 border-b border-[#1E293B] px-3 py-2 text-left transition-colors last:border-b-0 hover:bg-[#162235] cursor-pointer"
                     >
                       <div className="min-w-0">
                         <p className="font-mono text-xs font-semibold text-[#F8FAFC] truncate">
@@ -437,7 +437,7 @@ export function AlertsView({
                     <button
                       type="button"
                       onClick={handleLoadTypedTicker}
-                      className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[#162235] cursor-pointer"
+                      className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-[#162235] cursor-pointer"
                     >
                       <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[#86EFAC]">
                         <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -461,16 +461,16 @@ export function AlertsView({
             <div
               role="group"
               aria-label="Filter watchlist by market"
-              className="flex flex-wrap items-center gap-1 rounded-lg border border-[#1E293B] bg-[#111927] p-1"
+              className="cc-panel-inset flex flex-wrap items-center gap-1 rounded-xl p-1"
             >
               {(['All', 'US', 'India', 'Crypto'] as const).map((r) => (
                 <button
                   key={r}
                   type="button"
                   onClick={() => setRegionFilter(r)}
-                  className={`min-h-[32px] rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`cc-pressable min-h-[32px] rounded-lg px-3 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
                     regionFilter === r
-                      ? 'bg-[#22C55E] font-semibold text-[#052E16]'
+                      ? 'cc-btn-primary font-semibold'
                       : 'text-[#94A3B8] hover:text-[#F8FAFC]'
                   }`}
                 >
@@ -490,10 +490,10 @@ export function AlertsView({
               <div
                 key={m.symbol}
                 style={{ '--cc-delay': `${Math.min(idx, 12) * 24}ms` } as CSSProperties}
-                className={`cc-card-enter cc-surface-hover relative flex flex-col rounded-xl border ${
+                className={`cc-card-enter cc-surface-hover cc-panel relative flex flex-col rounded-2xl ${
                   isSelected
-                    ? 'border-[#22C55E] bg-[#111927]'
-                    : 'border-[#1E293B] bg-[#111927]'
+                    ? 'border-[#22C55E] shadow-[0_0_24px_-12px_rgba(34,197,94,0.65)]'
+                    : ''
                 }`}
               >
                 <button
@@ -546,7 +546,7 @@ export function AlertsView({
         <section aria-label="Create price alert" className="lg:col-span-5">
           <form
             onSubmit={handleSubmit}
-            className="rounded-xl border border-[#1E293B] bg-[#111927] p-6 space-y-5"
+            className="cc-panel rounded-2xl p-6 space-y-5"
           >
             <div className="flex items-baseline justify-between gap-3 border-b border-[#1E293B] pb-4">
               <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">
@@ -572,7 +572,7 @@ export function AlertsView({
                   setLowInput('');
                   setFormError('');
                 }}
-                className="mt-1.5 min-h-[42px] w-full rounded-lg border border-[#1E293B] bg-[#0B111B] px-3 text-sm text-[#F8FAFC] focus:border-[#4ADE80] focus:outline-none"
+                className="cc-panel-inset mt-1.5 min-h-[42px] w-full rounded-xl px-3 text-sm text-[#F8FAFC] transition-colors focus:border-[#4ADE80] focus:outline-none"
               >
                 {customMarkets.length > 0 && (
                   <optgroup label="Added Custom Stocks">
@@ -619,7 +619,7 @@ export function AlertsView({
                 value={highInput}
                 onChange={(e) => setHighInput(e.target.value)}
                 placeholder={livePrice ? `e.g. ${roundPriceForAsset(livePrice * 1.03)}` : 'Optional'}
-                className="mt-1.5 min-h-[42px] w-full rounded-lg border border-[#1E293B] bg-[#0B111B] px-3 font-mono text-sm text-[#F8FAFC] tabular-nums placeholder-[#64748B] focus:border-[#4ADE80] focus:outline-none"
+                className="cc-panel-inset mt-1.5 min-h-[42px] w-full rounded-xl px-3 font-mono text-sm text-[#F8FAFC] tabular-nums placeholder-[#64748B] transition-colors focus:border-[#4ADE80] focus:outline-none"
               />
               {livePrice && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
@@ -628,7 +628,7 @@ export function AlertsView({
                       key={`h-${pct}`}
                       type="button"
                       onClick={() => applyPercentPreset('high', pct)}
-                      className="rounded border border-[#1E293B] bg-[#0B111B] px-2.5 py-1 font-mono text-[11px] text-[#86EFAC] hover:border-[#22C55E] cursor-pointer"
+                      className="cc-panel-inset cc-pressable rounded-lg px-2.5 py-1 font-mono text-[11px] text-[#86EFAC] hover:border-[#22C55E] cursor-pointer"
                     >
                       +{Math.round(pct * 100)}% ({formatMarketPrice(roundPriceForAsset(livePrice * (1 + pct)), selectedMeta.currency)})
                     </button>
@@ -649,7 +649,7 @@ export function AlertsView({
                 value={lowInput}
                 onChange={(e) => setLowInput(e.target.value)}
                 placeholder={livePrice ? `e.g. ${roundPriceForAsset(livePrice * 0.97)}` : 'Optional'}
-                className="mt-1.5 min-h-[42px] w-full rounded-lg border border-[#1E293B] bg-[#0B111B] px-3 font-mono text-sm text-[#F8FAFC] tabular-nums placeholder-[#64748B] focus:border-[#4ADE80] focus:outline-none"
+                className="cc-panel-inset mt-1.5 min-h-[42px] w-full rounded-xl px-3 font-mono text-sm text-[#F8FAFC] tabular-nums placeholder-[#64748B] transition-colors focus:border-[#4ADE80] focus:outline-none"
               />
               {livePrice && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
@@ -658,7 +658,7 @@ export function AlertsView({
                       key={`l-${pct}`}
                       type="button"
                       onClick={() => applyPercentPreset('low', pct)}
-                      className="rounded border border-[#1E293B] bg-[#0B111B] px-2.5 py-1 font-mono text-[11px] text-[#FCD34D] hover:border-[#F59E0B] cursor-pointer"
+                      className="cc-panel-inset cc-pressable rounded-lg px-2.5 py-1 font-mono text-[11px] text-[#FCD34D] hover:border-[#F59E0B] cursor-pointer"
                     >
                       {Math.round(pct * 100)}% ({formatMarketPrice(roundPriceForAsset(livePrice * (1 + pct)), selectedMeta.currency)})
                     </button>
@@ -678,25 +678,25 @@ export function AlertsView({
                 value={noteInput}
                 onChange={(e) => setNoteInput(e.target.value)}
                 placeholder="Check for hammer candle near support"
-                className="mt-1.5 min-h-[42px] w-full rounded-lg border border-[#1E293B] bg-[#0B111B] px-3 text-sm text-[#F8FAFC] placeholder-[#64748B] focus:border-[#4ADE80] focus:outline-none"
+                className="cc-panel-inset mt-1.5 min-h-[42px] w-full rounded-xl px-3 text-sm text-[#F8FAFC] placeholder-[#64748B] transition-colors focus:border-[#4ADE80] focus:outline-none"
               />
             </div>
 
             {formError && (
-              <p role="alert" className="cc-card-enter rounded-lg border border-[#7F1D1D] bg-[#450A0A]/40 px-3 py-2 text-xs text-[#FCA5A5]">
+              <p role="alert" className="cc-card-enter rounded-xl border border-[#7F1D1D] bg-[#450A0A]/40 px-3 py-2 text-xs text-[#FCA5A5]">
                 {formError}
               </p>
             )}
 
             {formSuccess && (
-              <p role="status" className="cc-card-enter rounded-lg border border-[#166534] bg-[#14532D]/40 px-3 py-2 text-xs text-[#86EFAC]">
+              <p role="status" className="cc-card-enter rounded-xl border border-[#166534] bg-[#14532D]/40 px-3 py-2 text-xs text-[#86EFAC]">
                 {formSuccess}
               </p>
             )}
 
             <button
               type="submit"
-              className="cc-pressable inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#22C55E] px-5 py-2.5 text-sm font-semibold text-[#052E16] hover:bg-[#4ADE80] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ADE80]"
+              className="cc-btn-primary inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ADE80]"
             >
               <BellRing className="h-4 w-4" aria-hidden="true" />
               <span>Create Price Alert</span>
@@ -710,7 +710,7 @@ export function AlertsView({
 
         {/* Right: Active Alerts & Notification Log */}
         <section aria-label="Tracked alerts and history" className="space-y-6 lg:col-span-7">
-          <div className="rounded-xl border border-[#1E293B] bg-[#111927] p-6">
+          <div className="cc-panel rounded-2xl p-6">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E293B] pb-4">
               <div>
                 <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">
@@ -731,16 +731,16 @@ export function AlertsView({
               <div
                 role="group"
                 aria-label="Filter alerts"
-                className="flex items-center gap-1 rounded-lg border border-[#1E293B] bg-[#0B111B] p-1"
+                className="cc-panel-inset flex items-center gap-1 rounded-xl p-1"
               >
                 {(['all', 'armed', 'inactive'] as const).map((f) => (
                   <button
                     key={f}
                     type="button"
                     onClick={() => setFilter(f)}
-                    className={`min-h-[32px] rounded-md px-2.5 py-1 text-xs font-medium capitalize transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`cc-pressable min-h-[32px] rounded-lg px-2.5 py-1 text-xs font-medium capitalize whitespace-nowrap cursor-pointer ${
                       filter === f
-                        ? 'bg-[#1E293B] text-[#F8FAFC]'
+                        ? 'bg-[#1E293B] text-[#F8FAFC] shadow-sm'
                         : 'text-[#94A3B8] hover:text-[#F8FAFC]'
                     }`}
                   >
@@ -763,7 +763,7 @@ export function AlertsView({
               </div>
             ) : (
               <div className="mt-4 divide-y divide-[#1E293B]">
-                {filteredAlerts.map((alert) => {
+                {filteredAlerts.map((alert, idx) => {
                   const meta = getMarketMeta(alert.symbol, customMarkets);
                   const q = quotes[alert.symbol];
                   const current = q?.price ?? null;
@@ -778,7 +778,11 @@ export function AlertsView({
                       : null;
 
                   return (
-                    <div key={alert.id} className="flex flex-col justify-between gap-4 py-4 sm:flex-row sm:items-center">
+                    <div
+                      key={alert.id}
+                      style={{ '--cc-delay': `${Math.min(idx, 10) * 30}ms` } as CSSProperties}
+                      className="cc-card-enter flex flex-col justify-between gap-4 py-4 sm:flex-row sm:items-center"
+                    >
                       <div className="space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2.5">
                           <span className="font-display text-base font-bold text-[#F8FAFC]">
@@ -838,7 +842,7 @@ export function AlertsView({
                         <button
                           type="button"
                           onClick={() => onToggleAlertEnabled(alert.id)}
-                          className="min-h-[36px] rounded-md border border-[#1E293B] bg-[#0B111B] px-3 py-1.5 text-xs font-medium text-[#CBD5E1] hover:border-[#4ADE80] hover:text-[#F8FAFC] whitespace-nowrap cursor-pointer"
+                          className="cc-panel-inset cc-pressable min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium text-[#CBD5E1] hover:border-[#4ADE80] hover:text-[#F8FAFC] whitespace-nowrap cursor-pointer"
                         >
                           {alert.enabled ? 'Pause' : alert.lastTriggeredAt ? 'Re-arm' : 'Resume'}
                         </button>
@@ -847,7 +851,7 @@ export function AlertsView({
                           type="button"
                           onClick={() => onOpenChart(alert.symbol)}
                           aria-label={`Open live chart for ${meta.shortLabel}`}
-                          className="inline-flex min-h-[36px] items-center gap-1 rounded-md border border-[#1E293B] bg-[#0B111B] px-3 py-1.5 text-xs font-medium text-[#CBD5E1] hover:border-[#334155] hover:text-[#F8FAFC] whitespace-nowrap cursor-pointer"
+                          className="cc-panel-inset cc-pressable inline-flex min-h-[36px] items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium text-[#CBD5E1] hover:border-[#334663] hover:text-[#F8FAFC] whitespace-nowrap cursor-pointer"
                         >
                           <CandlestickChart className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Chart</span>
@@ -857,7 +861,7 @@ export function AlertsView({
                           type="button"
                           onClick={() => onDeleteAlert(alert.id)}
                           aria-label={`Delete alert for ${meta.shortLabel}`}
-                          className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-md border border-[#1E293B] bg-[#0B111B] text-[#94A3B8] hover:border-[#7F1D1D] hover:text-[#FCA5A5] cursor-pointer"
+                          className="cc-panel-inset cc-pressable inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-[#94A3B8] hover:border-[#7F1D1D] hover:text-[#FCA5A5] cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -869,7 +873,7 @@ export function AlertsView({
             )}
           </div>
 
-          <div className="rounded-xl border border-[#1E293B] bg-[#111927] p-6">
+          <div className="cc-panel rounded-2xl p-6">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E293B] pb-4">
               <div>
                 <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">
@@ -886,7 +890,7 @@ export function AlertsView({
                     <button
                       type="button"
                       onClick={onMarkAllNotificationsRead}
-                      className="min-h-[34px] rounded-md border border-[#1E293B] bg-[#0B111B] px-3 py-1 text-xs font-medium text-[#CBD5E1] hover:border-[#4ADE80] cursor-pointer"
+                      className="cc-panel-inset cc-pressable min-h-[34px] rounded-lg px-3 py-1 text-xs font-medium text-[#CBD5E1] hover:border-[#4ADE80] cursor-pointer"
                     >
                       Mark Read
                     </button>
@@ -894,7 +898,7 @@ export function AlertsView({
                   <button
                     type="button"
                     onClick={onClearNotifications}
-                    className="min-h-[34px] rounded-md border border-[#1E293B] bg-[#0B111B] px-3 py-1 text-xs font-medium text-[#94A3B8] hover:border-[#7F1D1D] hover:text-[#FCA5A5] cursor-pointer"
+                    className="cc-panel-inset cc-pressable min-h-[34px] rounded-lg px-3 py-1 text-xs font-medium text-[#94A3B8] hover:border-[#7F1D1D] hover:text-[#FCA5A5] cursor-pointer"
                   >
                     Clear History
                   </button>
@@ -908,10 +912,14 @@ export function AlertsView({
               </p>
             ) : (
               <div className="mt-3 divide-y divide-[#1E293B]">
-                {notifications.map((item) => {
+                {notifications.map((item, idx) => {
                   const meta = getMarketMeta(item.symbol, customMarkets);
                   return (
-                    <div key={item.id} className="flex flex-col justify-between gap-2 py-3.5 sm:flex-row sm:items-center">
+                    <div
+                      key={item.id}
+                      style={{ '--cc-delay': `${Math.min(idx, 10) * 28}ms` } as CSSProperties}
+                      className="cc-card-enter flex flex-col justify-between gap-2 py-3.5 sm:flex-row sm:items-center"
+                    >
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-display text-sm font-semibold text-[#F8FAFC]">
@@ -945,7 +953,7 @@ export function AlertsView({
                         <button
                           type="button"
                           onClick={() => onOpenChart(item.symbol)}
-                          className="text-xs font-medium text-[#4ADE80] hover:text-[#86EFAC] cursor-pointer"
+                          className="cc-pressable text-xs font-medium text-[#4ADE80] hover:text-[#86EFAC] cursor-pointer"
                         >
                           View chart
                         </button>
