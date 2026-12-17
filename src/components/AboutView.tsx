@@ -6,16 +6,27 @@ interface AboutViewProps {
   onNavigate: (page: PageId) => void;
 }
 
+const LOGO_URL = '/assets/aistudio/file_000000003fcc82118750e4c07e7edeca_74343f52.png';
+
 export function AboutView({ onNavigate }: AboutViewProps) {
   return (
     <div className="mx-auto max-w-3xl space-y-8">
-      <div className="cc-card-enter border-b border-[#1E293B] pb-6">
-        <h1 className="font-display text-2xl font-bold tracking-tight text-[#F8FAFC] sm:text-3xl">
-          About Candle Coach
-        </h1>
-        <p className="mt-2 text-base leading-relaxed text-[#94A3B8]">
-          Candle Coach is a learning tool for beginners. It uses vision AI to read the candles in a chart screenshot you upload and explain them in plain, everyday English.
-        </p>
+      <div className="cc-card-enter flex flex-col items-start gap-5 border-b border-[#1E293B] pb-6 sm:flex-row sm:items-center">
+        <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-full border border-[#38BDF8]/40 bg-[#070D19] shadow-lg shadow-[#0284C7]/15 sm:h-24 sm:w-24">
+          <img
+            src={LOGO_URL}
+            alt="Candle Coach official logo"
+            className="h-full w-full scale-[1.28] object-cover"
+          />
+        </div>
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-[#F8FAFC] sm:text-3xl">
+            About Candle Coach
+          </h1>
+          <p className="mt-2 text-base leading-relaxed text-[#94A3B8]">
+            Candle Coach is a learning tool for beginners. It uses vision AI to read the candles in a chart screenshot you upload and explain them in plain, everyday English.
+          </p>
+        </div>
       </div>
 
       <section className="grid grid-cols-1 gap-6 sm:grid-cols-2">

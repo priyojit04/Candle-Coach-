@@ -24,6 +24,7 @@ import {
   TRACKED_MARKETS,
 } from './data/markets';
 import { formatMarketPrice } from './utils/liveChartSnapshot';
+import { safeFetchJson } from './utils/safeFetchJson';
 import {
   createAlertId,
   evaluateAlertsAgainstPrices,
@@ -162,12 +163,10 @@ export default function App() {
         params.set('symbols', Array.from(symbolSet).slice(0, 30).join(','));
         if (forceRefresh) params.set('refresh', '1');
 
-        const response = await fetch(`/api/market-quotes?${params.toString()}`);
-        if (!response.ok) return;
-        const json = (await response.json()) as {
+        const json = await safeFetchJson<{
           quotes?: Partial<Record<MarketSymbol, MarketQuote>>;
           checkedAt?: string;
-        };
+        }>(`/api/market-quotes?${params.toString()}`, { retryOnHtml: false });
         if (json.quotes) {
           setQuotes((prev) => ({ ...prev, ...json.quotes }));
           setLastCheckedAt(json.checkedAt ?? new Date().toISOString());

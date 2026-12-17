@@ -249,6 +249,7 @@ function parseAnalysisJson(outputText: string): unknown {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(express.json());
 
@@ -313,58 +314,74 @@ async function startServer() {
       let outputText = '';
 
       for (const model of modelsToTry) {
-        try {
-          const interaction = await ai.interactions.create(
-            {
-              model,
-              system_instruction: SYSTEM_PROMPT,
-              input: [
-                {
-                  type: 'image',
-                  mime_type: req.file.mimetype,
-                  data: base64Data,
-                },
-                {
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          try {
+            const interaction = await ai.interactions.create(
+              {
+                model,
+                system_instruction: SYSTEM_PROMPT,
+                input: [
+                  {
+                    type: 'image',
+                    mime_type: req.file.mimetype,
+                    data: base64Data,
+                  },
+                  {
+                    type: 'text',
+                    text: 'Analyze the candlesticks in this chart for a complete beginner.',
+                  },
+                ],
+                response_format: {
                   type: 'text',
-                  text: 'Analyze the candlesticks in this chart for a complete beginner.',
+                  mime_type: 'application/json',
+                  schema: ANALYSIS_RESPONSE_SCHEMA,
                 },
-              ],
-              response_format: {
-                type: 'text',
-                mime_type: 'application/json',
-                schema: ANALYSIS_RESPONSE_SCHEMA,
+                store: false,
               },
-              store: false,
-            },
-            { retries: { strategy: 'none' } }
-          );
+              { retries: { strategy: 'none' } }
+            );
 
-          const extracted = extractInteractionText(interaction);
-          if (extracted) {
-            outputText = extracted;
+            const extracted = extractInteractionText(interaction);
+            if (extracted) {
+              parseAnalysisJson(extracted);
+              outputText = extracted;
+              break;
+            }
+            lastError = new Error(`Empty response returned from ${model}.`);
+            if (attempt === 1) {
+              await new Promise((resolve) => setTimeout(resolve, 450));
+              continue;
+            }
+          } catch (err) {
+            lastError = err;
+            const status = getErrorStatus(err);
+            const msg = getErrorMessage(err);
+            console.warn(`Analyze attempt ${attempt} with ${model} failed (${status ?? 'unknown'}):`, msg);
+
+            if (status === 429 || msg.includes('429') || msg.includes('Rate limit') || msg.includes('RESOURCE_EXHAUSTED')) {
+              modelRateLimitedUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
+              break;
+            }
+
+            if (status === 401 || status === 403 || msg.includes('API_KEY') || msg.includes('PERMISSION_DENIED')) {
+              throw err;
+            }
+
+            if (status === 404) {
+              break;
+            }
+
+            if (attempt === 1) {
+              await new Promise((resolve) => setTimeout(resolve, 450));
+              continue;
+            }
+
             break;
           }
-          lastError = new Error(`Empty response returned from ${model}.`);
-        } catch (err) {
-          lastError = err;
-          const status = getErrorStatus(err);
-          const msg = getErrorMessage(err);
-          console.warn(`Analyze attempt with ${model} failed (${status ?? 'unknown'}):`, msg);
+        }
 
-          if (status === 429 || msg.includes('429') || msg.includes('Rate limit') || msg.includes('RESOURCE_EXHAUSTED')) {
-            modelRateLimitedUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
-            continue;
-          }
-
-          if (status === 401 || status === 403 || msg.includes('API_KEY') || msg.includes('PERMISSION_DENIED')) {
-            throw err;
-          }
-
-          if (status === 404 || (status !== undefined && status >= 500)) {
-            continue;
-          }
-
-          throw err;
+        if (outputText) {
+          break;
         }
       }
 
@@ -1051,6 +1068,23 @@ async function startServer() {
         error: 'Unable to fetch live market quotes right now.',
       });
     }
+  });
+
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    console.error('Unhandled server error:', err);
+    if (req.path.startsWith('/api')) {
+      res.status(500).json({ error: 'Something went wrong while processing your request. Please try again.' });
+      return;
+    }
+    next(err);
   });
 
   if (process.env.NODE_ENV !== 'production') {

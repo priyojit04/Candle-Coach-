@@ -23,6 +23,7 @@ import type {
 } from '../types';
 import { generateSampleChartFile, type SampleChartKind } from '../utils/sampleCharts';
 import { renderLiveCandlesToFile } from '../utils/liveChartSnapshot';
+import { safeFetchJson } from '../utils/safeFetchJson';
 import { LiveCandlestickWidget } from './LiveCandlestickWidget';
 
 interface AnalyzeViewProps {
@@ -114,31 +115,17 @@ export function AnalyzeView({
     setAnalyzedSourceLabel(sourceLabel);
 
     try {
-      const form = new FormData();
-      form.append('chart', targetFile);
-
-      const response = await fetch('/api/analyze', {
-        method: 'POST',
-        body: form,
+      const data = await safeFetchJson<CandleAnalysisResult>('/api/analyze', {
+        createInit: () => {
+          const form = new FormData();
+          form.append('chart', targetFile);
+          return {
+            method: 'POST',
+            body: form,
+          };
+        },
+        fallbackError: 'Something went wrong while analyzing the chart. Please try again.',
       });
-
-      const rawText = await response.text();
-      let data: (CandleAnalysisResult & { error?: string }) | null = null;
-      if (rawText) {
-        try {
-          data = JSON.parse(rawText) as CandleAnalysisResult & { error?: string };
-        } catch {
-          data = null;
-        }
-      }
-
-      if (!response.ok) {
-        throw new Error(data?.error || 'Something went wrong while analyzing the chart. Please try again.');
-      }
-
-      if (!data) {
-        throw new Error('Received an empty response from the chart analyzer. Please try again.');
-      }
 
       setResult(data);
     } catch (err) {

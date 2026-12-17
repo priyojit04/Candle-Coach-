@@ -16,6 +16,8 @@ const NAV_ITEMS: { id: PageId; label: string }[] = [
   { id: 'about', label: 'About' },
 ];
 
+const LOGO_URL = '/assets/aistudio/file_000000003fcc82118750e4c07e7edeca_74343f52.png';
+
 export function TopBar({ activePage, onNavigate, unreadAlertsCount }: TopBarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -26,13 +28,22 @@ export function TopBar({ activePage, onNavigate, unreadAlertsCount }: TopBarProp
 
   return (
     <header className="sticky top-0 z-30 border-b border-[#1E293B] bg-[#0B111B]/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-[1160px] items-center justify-between gap-8 px-6 py-3.5">
+      <div className="mx-auto flex max-w-[1160px] items-center justify-between gap-8 px-6 py-3">
         <button
           type="button"
           onClick={() => handleSelect('home')}
-          className="font-display text-lg font-bold tracking-tight text-[#4ADE80] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#4ADE80]"
+          className="group flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#4ADE80]"
         >
-          Candle Coach
+          <span className="relative h-9 w-9 shrink-0 overflow-hidden rounded-full border border-[#38BDF8]/40 bg-[#070D19] shadow-sm transition-transform duration-200 group-hover:scale-105">
+            <img
+              src={LOGO_URL}
+              alt="Candle Coach logo"
+              className="h-full w-full scale-[1.28] object-cover"
+            />
+          </span>
+          <span className="font-display text-lg font-bold tracking-tight text-[#F8FAFC] transition-colors duration-150 group-hover:text-[#4ADE80]">
+            Candle <span className="text-[#4ADE80]">Coach</span>
+          </span>
         </button>
 
         <nav

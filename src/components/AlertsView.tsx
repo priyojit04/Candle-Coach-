@@ -34,6 +34,7 @@ import type {
   PriceAlert,
 } from '../types';
 import { formatMarketPrice } from '../utils/liveChartSnapshot';
+import { safeFetchJson } from '../utils/safeFetchJson';
 import { roundPriceForAsset } from '../utils/priceAlerts';
 
 const DIRECT_TICKER_RE = /^(\^[A-Z0-9._-]{1,12}|[A-Z0-9]{1,15}([.-][A-Z0-9]{1,6})?)$/;
@@ -122,14 +123,13 @@ export function AlertsView({
     setSearching(true);
     const timer = window.setTimeout(async () => {
       try {
-        const res = await fetch(`/api/market-search?q=${encodeURIComponent(trimmed)}`, {
-          signal: controller.signal,
-        });
-        if (!res.ok) {
-          setSearchResults([]);
-          return;
-        }
-        const json = (await res.json()) as { results?: MarketSymbolMeta[] };
+        const json = await safeFetchJson<{ results?: MarketSymbolMeta[] }>(
+          `/api/market-search?q=${encodeURIComponent(trimmed)}`,
+          {
+            init: { signal: controller.signal },
+            retryOnHtml: false,
+          }
+        );
         setSearchResults(Array.isArray(json.results) ? json.results : []);
       } catch {
         if (!controller.signal.aborted) {
